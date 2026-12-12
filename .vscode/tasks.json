@@ -2,6 +2,20 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Motor_Sound: GUI",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/gui.ps1"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Motor_Sound: GUI Preview",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/gui.ps1", "--preview"],
+      "problemMatcher": []
+    },
+    {
       "label": "Motor_Sound: Setup",
       "type": "process",
       "command": "powershell.exe",

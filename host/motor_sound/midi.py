@@ -1,6 +1,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+from struct import error as StructError
 
 import mido
 
@@ -51,7 +52,7 @@ class Song:
 def read_midi(path: Path) -> Song:
     try:
         midi = mido.MidiFile(path)
-    except (OSError, EOFError, TypeError, ValueError, IndexError, KeyError) as exc:
+    except (OSError, EOFError, TypeError, ValueError, IndexError, KeyError, StructError) as exc:
         raise ValueError(f"MIDI ファイルを読み込めません ({path.name})。") from exc
     if midi.type not in (0, 1):
         raise ValueError("SMF Type 0 / 1 に対応しています。Type 2 は使用できません。")

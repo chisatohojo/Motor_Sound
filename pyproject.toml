@@ -11,6 +11,9 @@ dependencies = ["pyserial==3.5", "mido==1.3.3"]
 [project.scripts]
 motor_sound = "motor_sound.cli:main"
 
+[project.gui-scripts]
+motor_sound_gui = "motor_sound.gui:main"
+
 [tool.setuptools]
 package-dir = {"" = "host"}
 packages = ["motor_sound"]

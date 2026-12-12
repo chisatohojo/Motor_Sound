@@ -9,6 +9,8 @@ from .device import DeviceError, NoCommunication, connect
 from .diagnostics import hardware_test, sweep
 from .player import Player, capabilities
 
+OPERATIONS = ("audition", "sweep", "diagnostic")
+
 
 class Worker:
     """All COM I/O takes place on this thread, including diagnostics and cleanup."""
@@ -17,6 +19,7 @@ class Worker:
         self.messages = Queue()
         self._ratings = Queue()
         self._jobs = deque()
+        self._operation = False
         self._guard = threading.Lock()
         self._cancel = threading.Event()
         self.closed = threading.Event()
@@ -37,6 +40,8 @@ class Worker:
     def submit(self, job, *args):
         with self._guard:
             if self.closed.is_set():
+                return
+            if job in OPERATIONS and (self._operation or any(item[0] in OPERATIONS for item in self._jobs)):
                 return
             if job == "close":
                 self._jobs.clear()
@@ -128,7 +133,10 @@ class Worker:
         elif job == "pause":
             player.pause()
         elif job == "stop":
-            player.stop(emergency=True)
+            try:
+                player.stop(emergency=True)
+            finally:
+                self.emit("operation", None)
         elif job == "seek":
             player.move(args[0])
         elif job == "speed":
@@ -136,7 +144,7 @@ class Worker:
             player.move(player.position_us, rate=args[0])
         elif job == "loop":
             player.loop = args[0]
-        elif job in ("audition", "sweep", "diagnostic"):
+        elif job in OPERATIONS:
             device = self._device()
             player.halt(emergency=True)
             self.emit("operation", job)
@@ -174,6 +182,8 @@ class Worker:
                 with self._guard:
                     if self._jobs:
                         job, args = self._jobs.popleft()
+                        if job in OPERATIONS:
+                            self._operation = True
                         if not self._jobs:
                             self._cancel.clear()
                 if job == "close":
@@ -213,6 +223,10 @@ class Worker:
                     except (DeviceError, OSError) as stop_error:
                         self.log(f"STOP 応答なし · {stop_error}")
                     self.emit("operation", None)
+                finally:
+                    if job in OPERATIONS:
+                        with self._guard:
+                            self._operation = False
                 if job is None:
                     sleep(0.012)
         finally:
