@@ -6,8 +6,8 @@
 #include "pico/stdlib.h"
 #include "tusb.h"
 
-#include <algorithm>
 #include <cstdio>
+#include <cstring>
 
 using namespace motor_sound;
 
@@ -19,6 +19,7 @@ static_assert(pins[0].slice != pins[1].slice);
 
 void output(unsigned pin, bool value) {
     gpio_init(pin);
+    gpio_disable_pulls(pin);
     gpio_put(pin, value);
     gpio_set_dir(pin, GPIO_OUT);
 }
@@ -37,14 +38,16 @@ public:
 
     void prepare(unsigned channel, const Pwm& plan) override {
         const auto pin = pins[channel];
-        auto config = pwm_get_default_config();
-        pwm_config_set_wrap(&config, plan.top);
-        pwm_config_set_clkdiv_int_frac4(&config, plan.div16 / 16, plan.div16 % 16);
-        pwm_init(pin.slice, &config, false);
-        pwm_set_counter(pin.slice, plan.top - 1);
+        auto zero_duty = pwm_get_default_config();
+        // A disabled comparator can retain its last value. Clock it with zero duty
+        // under the GPIO override, then keep the counter in the low region.
+        pwm_init(pin.slice, &zero_duty, true);
+        busy_wait_us_32(edge_guard_us);
+        pwm_set_enabled(pin.slice, false);
+        pwm_set_wrap(pin.slice, plan.top);
+        pwm_set_clkdiv_int_frac4(pin.slice, plan.div16 / 16, plan.div16 % 16);
+        pwm_set_counter(pin.slice, plan.top);
         pwm_set_gpio_level(pin.step, plan.level);
-        // Update the comparator at the last (low) count while the pin is still held low.
-        pwm_advance_count(pin.slice);
         gpio_set_outover(pin.step, GPIO_OVERRIDE_NORMAL);
         gpio_put(pin.enable, false);
     }
@@ -98,7 +101,7 @@ public:
         }
         connected_ = true;
         send();
-        if (control_.tick()) discard_input();
+        if (control_.tick(false)) discard_input();
         // Limit command work between USB tasks and scheduler passes.
         for (unsigned budget = 0; budget < CFG_TUD_CDC_RX_BUFSIZE; ++budget) {
             const int value = tud_cdc_read_char();
@@ -106,8 +109,9 @@ public:
             auto line = reader_.push(static_cast<char>(value));
             if (!line.ready) continue;
             command(line);
-            if (control_.tick()) discard_input();
+            if (control_.tick(false)) discard_input();
         }
+        if (control_.tick()) discard_input();
         send();
     }
 
@@ -210,9 +214,9 @@ extern "C" void tud_cdc_line_state_cb(uint8_t, bool dtr, bool) {
 }
 
 int main() {
-    PicoMotors motors;
-    Controller control(motors, clock_get_hz(clk_sys), watchdog_enable_caused_reboot());
-    Transport usb(control);
+    static PicoMotors motors;
+    static Controller control(motors, clock_get_hz(clk_sys), watchdog_enable_caused_reboot());
+    static Transport usb(control);
     transport = &usb;
     tusb_rhport_init_t config{TUSB_ROLE_DEVICE, TUSB_SPEED_FULL};
     if (!tusb_init(0, &config)) return 1;

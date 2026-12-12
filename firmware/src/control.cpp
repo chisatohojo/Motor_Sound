@@ -236,7 +236,7 @@ Error Controller::execute(const Command& command) {
     return Error::none;
 }
 
-bool Controller::tick() {
+bool Controller::tick(bool start_ready) {
     const auto now = driver_.now_us();
     if (active() && now >= lease_) {
         stop(all_channels);
@@ -247,7 +247,7 @@ bool Controller::tick() {
     for (unsigned i = 0; i < channel_count; ++i) {
         const auto& channel = channels[i];
         if (now < channel.deadline) continue;
-        if (channel.state == State::pending) ready |= 1u << i;
+        if (start_ready && channel.state == State::pending) ready |= 1u << i;
         if (channel.state == State::playing) done |= 1u << i;
     }
     if (done) {

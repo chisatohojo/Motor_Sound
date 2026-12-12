@@ -80,7 +80,7 @@ class Controller {
 public:
     Controller(MotorDriver& driver, uint32_t clock_hz, bool watchdog_reset);
     Error execute(const Command& command);
-    bool tick();
+    bool tick(bool start_ready = true);
     void disconnected();
     void record(Error value) { error = value; }
 
