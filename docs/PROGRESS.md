@@ -1,4 +1,4 @@
-# Phase 1 進捗
+# Motor_Sound 進捗
 
 ## 2026-12-12 ソフトウェア準備完了
 
@@ -24,4 +24,16 @@
 - Windows GUI のプレーヤー、モーター設定・スイープ、診断、実機出力のないプレビューを実装した。Tk 上でサンプル読み込みと再生制御、COM 未検出と手動接続エラー、通信待ち中の STOP 操作を確認した。
 - Python とファームウェア共通のコマンド処理を接続した試験で、128 件を先行登録し、384 イベントを継続転送した。アンダーラン・タイムアウト・通信断・STOP で予約消去、再開やシーク後に旧セッション拒否を確認した。
 - GUI のプレーヤー、設定・スイープ、診断の画面をプレビューで記録した。短い画面ではピアノロールとログを横並びにする。
-- 残作業は操作手順・P01–P16 の整備、最終 Release ビルド、全テストと公開。
+- [GUI 操作マニュアル](PLAYER.md)、[P01〜P16](PLAYER_TESTS.md)、[USB バッファ通信仕様](PROTOCOL.md) を整備した。旧 T01〜T12 の手順も維持した。
+
+## 2026-12-12 Phase 2・3・4A ソフトウェア準備完了
+
+- Pico SDK 2.3.1 で Pico 2（RP2350 ARM）向け Release ビルドに成功した。picotool で UF2 のイメージファミリー `rp2350-arm-s` と版 0.2.0 を確認した。
+- C++ 20/20 件、Python 63/63 件が合格した。Phase 1 の C++ 12 件・Python 27 件、Tkinter 3 件、共有 C++ コマンド処理を使う統合試験と8サンプルの検証を含む。
+- ローカル成果物は `artifacts/Motor_Sound.uf2`、`artifacts/Motor_Sound.elf`、`artifacts/Motor_Sound.map`。UF2 の SHA-256 は `dad692d8b143854fd078ff155db6ed83f08de3cb75f9785ceb9d94e35a58cb65`。
+- 画面記録は `artifacts/gui-preview.png`、`artifacts/gui-motors.png`、`artifacts/gui-diagnostics.png`。サンプル MIDI は `samples/` に保存した。
+
+## 実機で確認する項目
+
+- 新 UF2 の書き込み、P01〜P16、旧 T01〜T12 の実機回帰は未実施。最初に 12 V を切った状態で新 FW の識別と初期状態を確認する。
+- 実 USB の持続転送余裕、STEP の波形精度、同期開始の時間差、音響周波数、音圧、共振、脱調限界、長時間の温度特性は未確認。低音のガタつきとモーター別の実用音域は、実機スイープで記録する。

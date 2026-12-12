@@ -129,7 +129,7 @@ private:
     Error stream_command(const Command& command);
     void close_stream(StreamState state, Stop reason);
     Error buffer_fault(Error reason);
-    bool tick_stream(uint64_t now, bool start_ready);
+    void tick_stream(uint64_t now, bool start_ready);
 
     MotorDriver& driver_;
     Mask pending_sync_{};

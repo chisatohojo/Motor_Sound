@@ -287,7 +287,8 @@ void stream_sync() {
     CHECK(f.motor.running == 2);
     f.at(epoch + 100000);
     CHECK(f.motor.running == 0 && f.motor.energized == 0 && f.controller.stream_status().state == StreamState::running);
-    f.at(epoch + 125000);
+    f.motor.clock = epoch + 125000;
+    CHECK(!f.controller.tick(false));
     CHECK(f.controller.stream_status().state == StreamState::done);
     CHECK(f.controller.last_stop == Stop::complete && f.controller.stream_status().position_ms == 125);
 }
@@ -301,7 +302,8 @@ void stream_horizon() {
     f.command("START 1");
     f.at(stream_lead_ms * 1000);
     CHECK(f.motor.energized != 0);
-    f.at((stream_lead_ms + 150) * 1000);
+    f.motor.clock = (stream_lead_ms + 150) * 1000;
+    CHECK(!f.controller.tick(false));
     CHECK(f.controller.stream_status().state == StreamState::fault);
     CHECK(f.controller.error == Error::underrun && f.motor.energized == 0);
 

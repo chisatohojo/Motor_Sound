@@ -275,6 +275,8 @@ class Player:
         else:
             buffer = self.stream.update()
             elapsed, done, status = buffer.position, buffer.state == "done", self.stream.channels
+            if buffer.state == "running" and self.state == "buffering":
+                self.notify("演奏開始")
             self.state = "playing" if buffer.state == "running" else "buffering"
         self.position_us = min(self.duration_us, window.origin_us + elapsed * self.rate * 10)
         if done:

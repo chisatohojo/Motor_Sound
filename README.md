@@ -1,8 +1,8 @@
 # Motor_Sound
 
-Pico 2 と A4988 2台でステッピングモーターを駆動する、Floppotron 風の機械式楽器です。Phase 1 では Windows の CLI から USB CDC で発音を指示し、Pico 2 の独立した PWM スライスで STEP を生成します。
+Pico 2 と A4988 2台でステッピングモーターを駆動する、Floppotron 風の機械式楽器です。Windows の **Motor_Sound Player** で MIDI を開き、2台への割り当てとピアノロールを確認できます。実機演奏では Pico 2 が先行バッファを受け取り、独立した PWM スライスで STEP を生成します。
 
-Phase 1 の実機試験はユーザー確認で **12/12 PASS** でした。低音域のガタつきと初回 COM 自動検出の失敗が報告されています。[実機試験記録](docs/PHASE1_RESULTS.md)
+Phase 1 の実機試験はユーザー確認で **12/12 PASS** でした。低音域のガタつきと初回 COM 自動検出の失敗が報告されています。新ファームウェア 0.2.0 の実機試験は未実施です。[実機試験記録](docs/PHASE1_RESULTS.md) · [新しい実機試験手順](docs/PLAYER_TESTS.md)
 
 ## セットアップ・ビルド・テスト
 
@@ -16,6 +16,16 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/test.ps1
 
 VS Code では **Terminal → Run Task** から `Motor_Sound: Setup`、`Motor_Sound: Build Pico 2`、`Motor_Sound: Test` を実行できます。ビルド成果物 `Motor_Sound.uf2`、`Motor_Sound.elf`、`Motor_Sound.map` は `artifacts/` に出力します。環境のバージョンと再構築手順は [開発環境](docs/DEVELOPMENT.md) を参照してください。
 
+## MIDI プレビュー
+
+VS Code の **Motor_Sound: GUI Preview** を開き、**サンプルを選択 → 04 オリジナル曲 → 再生** を選びます。プレビューでは COM ポートを開かず、音符と再生位置を画面で確認できます。実機接続用タスクは **Motor_Sound: GUI** です。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/gui.ps1 --preview --midi samples/04_original.mid
+```
+
+同梱の [サンプル MIDI](samples/) は音階、2声、反行、オリジナル曲、テンポ変更、音域外、3音以上の和音、長い音符の8種類です。[GUI 操作マニュアル](docs/PLAYER.md)
+
 ## 書き込みと初回確認
 
 1. モーター用 12 V 電源を切り、Pico 2 の USB を外します。
@@ -28,7 +38,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/host.ps1 ports
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/host.ps1 --port COM5 test T01
 ```
 
-`COM5` は実際のポートに置き換えます。対応する機器が1台なら `--port` を省略できます。電源を入れて発音する試験は [実機試験手順](docs/HARDWARE_TESTS.md) に従い、試験 ID を1件ずつ指定します。ファームウェアの停止機能は、物理的な電源遮断の代替ではありません。
+`COM5` は実際のポートに置き換えます。対応する機器が1台なら `--port` を省略できます。自動検出が失敗したら一覧を再検索し、COM 番号を手動で指定します。T01 確認後に **Motor_Sound: GUI** を開き、FW 0.2.0 を確認します。最初の発音は P03・P04 の単音試聴、楽曲は P05 の音階から試す手順です。ファームウェアの停止機能は、物理的な電源遮断の代替ではありません。[P01〜P16](docs/PLAYER_TESTS.md) · [Phase 1 回帰試験 T01〜T12](docs/HARDWARE_TESTS.md)
 
 ## CLI
 
@@ -51,11 +61,12 @@ DIR の値は接続中に保持されます。複数コマンドで同じ方向�
 | パス | 内容 |
 | --- | --- |
 | `firmware/` | Pico SDK ファームウェアと C++ ネイティブテスト |
-| `host/` | Python CLI、試験・スイープ操作、pytest |
-| `config/` | ファームウェアの試験範囲と通信・駆動設定 |
-| `scripts/`、`.vscode/` | Windows 環境構築、ビルド、テスト、CLI 起動 |
+| `host/` | Windows GUI、CLI、MIDI 解析、演奏バッファ供給、pytest |
+| `config/` | ファームウェアの設定と、GUI が保存するローカルプロファイル |
+| `scripts/`、`.vscode/` | Windows 環境構築、ビルド、テスト、CLI・GUI 起動 |
+| `samples/` | 自作 MIDI ファイル |
 | `Step_test/`、`Lchika/` | 既存の Arduino 診断スケッチ |
-| `artifacts/` | ローカルの UF2・ELF・MAP、試験 CSV とログ |
+| `artifacts/` | ローカルの UF2・ELF・MAP、旧ファームウェアの退避、画面記録、試験 CSV とログ |
 | `docs/` | 仕様・試験手順・進捗 |
 
 [ハードウェア仕様](docs/HARDWARE.md) · [実施状況](docs/PROGRESS.md) · [ロードマップ](docs/ROADMAP.md)

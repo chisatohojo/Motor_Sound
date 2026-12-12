@@ -2,6 +2,15 @@
 
 周波数ごとに発音を観察し、モーター別の実用音域を決めるための記録を取ります。先に [T01～T05 の実機試験](HARDWARE_TESTS.md) で結線と動作を確認します。
 
+## GUI
+
+1. 実機モードで Pico を接続し、**モーター設定・スイープ** タブで対象のモーター ID を選択します。
+2. 開始・終了 Hz と刻み Hz を指定するか、**半音刻み** を選択します。半音刻みは開始 Hz から周波数比 `2^(1/12)` で進みます。発音と休止をミリ秒で指定します。
+3. **単音試聴** は「単音 Hz」を1回発音します。**スイープ開始** は CSV を作成して範囲を順に試します。評価を有効にした場合は各発音の後に分類と備考を入力し、**評価を記録して次へ** を押します。中止は STOP です。
+4. **評価 CSV を開く** で対象モーターの記録を読み込み、**推奨音域に反映** で保存します。連続した正常発音の点が2点以上ある場合、点数が最大の区間を候補にします。点数が同じ場合は幅の広い区間を選びます。中間周波数の未試験部分は測定済みとして扱いません。
+
+## CLI
+
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/host.ps1 --port COM5 sweep 1 --rate
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/host.ps1 --port COM5 sweep 2 --frequencies 50 55 60 65 82 --ms 800 --rest-ms 1200 --direction 1 --rate

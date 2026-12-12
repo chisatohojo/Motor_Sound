@@ -284,7 +284,8 @@ bool Controller::tick(bool start_ready) {
             channel.deadline = started + channel.duration_ms * 1000;
         }
     }
-    return tick_stream(now, start_ready);
+    tick_stream(now, start_ready);
+    return false;
 }
 
 void Controller::disconnected() {
@@ -385,9 +386,9 @@ Error Controller::stream_command(const Command& command) {
     return Error::none;
 }
 
-bool Controller::tick_stream(uint64_t now, bool start_ready) {
-    if (stream_.state != StreamState::armed && stream_.state != StreamState::running) return false;
-    if (now < stream_.epoch) return false;
+void Controller::tick_stream(uint64_t now, bool start_ready) {
+    if (stream_.state != StreamState::armed && stream_.state != StreamState::running) return;
+    if (now < stream_.epoch) return;
     stream_.state = StreamState::running;
     const auto elapsed_us = now - stream_.epoch;
     stream_.position = static_cast<unsigned>(elapsed_us / 1000);
@@ -395,14 +396,15 @@ bool Controller::tick_stream(uint64_t now, bool start_ready) {
         stream_.position = stream_.horizon;
         if (stream_.sealed) close_stream(StreamState::done, Stop::complete);
         else buffer_fault(Error::underrun);
-        return true;
+        // Queued queries remain readable. Old playback frames fail the session check.
+        return;
     }
     if (!start_ready || !stream_.size || stream_.events[stream_.head].at > stream_.position)
-        return false;
+        return;
     const auto at = stream_.events[stream_.head].at;
     if (elapsed_us > static_cast<uint64_t>(at) * 1000 + stream_late_us) {
         buffer_fault(Error::underrun);
-        return true;
+        return;
     }
     Mask mask = 0;
     while (stream_.size && stream_.events[stream_.head].at == at) {
@@ -412,7 +414,7 @@ bool Controller::tick_stream(uint64_t now, bool start_ready) {
         const auto end = stream_.epoch + static_cast<uint64_t>(event.at + event.duration) * 1000;
         if (channel.state != State::idle || now >= end) {
             buffer_fault(Error::underrun);
-            return true;
+            return;
         }
         driver_.prepare(index, event.pwm);
         channel.state = State::playing;
@@ -424,6 +426,5 @@ bool Controller::tick_stream(uint64_t now, bool start_ready) {
         --stream_.size;
     }
     driver_.start(mask);
-    return false;
 }
 }
