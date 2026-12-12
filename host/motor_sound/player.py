@@ -45,6 +45,10 @@ class Event:
     tone: Tone
 
 
+def limited_end(tone: Tone, rate: int, max_note_ms: int = Capability().max_note_ms) -> int:
+    return min(tone.end_us, tone.start_us + min(tone.max_ms, max_note_ms) * rate * 10)
+
+
 class Window:
     def __init__(self, arrangement: Arrangement, duration_us: int, origin_us: int,
                  rate: int, caps: Capability):
@@ -64,10 +68,9 @@ class Window:
             if not 1 <= tone.motor <= caps.channels or not caps.min_millihz <= hz <= caps.max_millihz:
                 raise ValueError("割り当てチャンネルまたは周波数が接続機器の範囲外です。")
             limit = min(tone.max_ms, caps.max_note_ms)
-            limit_end = tone.start_us + limit * unit
-            if limit_end < tone.end_us:
+            end = limited_end(tone, rate, caps.max_note_ms)
+            if end < tone.end_us:
                 self.truncated += 1
-            end = min(tone.end_us, limit_end)
             if end <= origin_us:
                 continue
             start_ms = (max(tone.start_us - origin_us, 0) + unit // 2) // unit

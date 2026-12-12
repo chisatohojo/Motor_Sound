@@ -59,6 +59,7 @@ class Arrangement:
 def arrange(song: Song, profiles: tuple[MotorProfile, ...], options: Assignment = Assignment()) -> Arrangement:
     if options.mode not in MODES:
         raise ValueError("割り当てモードが不正です。")
+    high_motor = min((profile.id for profile in profiles), default=1)
     profiles = tuple(sorted((profile for profile in profiles if profile.enabled
                              and profile.id not in options.muted
                              and (options.mode != "SOLO" or profile.id == options.solo)),
@@ -132,7 +133,7 @@ def arrange(song: Song, profiles: tuple[MotorProfile, ...], options: Assignment 
                       or profile.role == "melody")
             sign = -1 if melody else 1
             if options.mode == "HIGH / LOW":
-                sign = -1 if profile.id == profiles[0].id else 1
+                sign = -1 if profile.id == high_motor else 1
             candidates = [note for note in active.values()
                           if note.id not in taken and (profile.id, note.id) in choices
                           and (options.mode == "TRACK" or all(

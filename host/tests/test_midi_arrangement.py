@@ -75,6 +75,12 @@ def test_track_mute_and_auto_melodic_priority():
     assert track.counts.filtered == 12
 
 
+def test_high_low_keeps_motor_two_as_low_when_motor_one_muted():
+    song = read_midi(SAMPLES / "07_polyphony.mid")
+    result = arrange(song, load_profiles(), Assignment("HIGH / LOW", muted=frozenset({1})))
+    assert [(tone.motor, tone.source.number) for tone in result.tones] == [(2, 60), (2, 62)]
+
+
 def test_octave_settings_and_unplayable_profile():
     first, second = load_profiles()
     assert fold(first, 48) == (60, midi_hz(60))

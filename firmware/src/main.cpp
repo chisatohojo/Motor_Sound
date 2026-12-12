@@ -1,4 +1,4 @@
-#include "control.hpp"
+#include "protocol.hpp"
 
 #include "hardware/clocks.h"
 #include "hardware/pwm.h"
@@ -7,7 +7,6 @@
 #include "pico/stdlib.h"
 #include "tusb.h"
 
-#include <cstdio>
 #include <cstring>
 
 using namespace motor_sound;
@@ -145,75 +144,9 @@ private:
         end_ += length;
     }
 
-    template<typename... Args>
-    void reply(const char* format, Args... args) {
-        char line[160];
-        enqueue(line, std::snprintf(line, sizeof(line), format, args...), sizeof(line));
-    }
-
-    void status() {
-        char line[768];
-        int used = std::snprintf(line, sizeof(line),
-            "OK STATUS {\"clock_hz\":%lu,\"last_stop\":\"%s\",\"last_error\":\"%s\",\"channels\":[",
-            static_cast<unsigned long>(control_.clock_hz), stop_name(control_.last_stop),
-            error_name(control_.error));
-        for (unsigned i = 0; i < channel_count; ++i) {
-            const auto& motor = control_.channels[i];
-            const auto& pwm = motor.pwm;
-            used += std::snprintf(line + used, sizeof(line) - used,
-                "%s{\"channel\":%u,\"state\":\"%s\",\"direction\":%u,\"duration_ms\":%u,"
-                "\"requested_hz\":%.9f,\"actual_hz\":%.9f,\"error_hz\":%.9f,"
-                "\"div16\":%u,\"top\":%u}",
-                i ? "," : "", i + 1, state_name(motor.state), static_cast<unsigned>(motor.direction),
-                motor.duration_ms, pwm.requested, pwm.actual, pwm.actual - pwm.requested,
-                pwm.div16, pwm.top);
-        }
-        used += std::snprintf(line + used, sizeof(line) - used, "]}\n");
-        enqueue(line, used, sizeof(line));
-    }
-
     void command(LineReader::Result line) {
-        Command cmd;
-        auto error = line.error;
-        if (error == Error::none) error = parse(line.line, cmd);
-        if (error == Error::none) error = control_.execute(cmd);
-        if (error != Error::none) {
-            control_.record(error);
-            reply("ERR %s\n", error_name(error));
-            return;
-        }
-        switch (cmd.op) {
-        case Op::ping: reply("OK PONG Motor_Sound %u\n", protocol_version); break;
-        case Op::version:
-            reply("OK VERSION %s %u %u %u\n", firmware_version, protocol_version,
-                  heartbeat_ms, timeout_ms);
-            break;
-        case Op::status: status(); break;
-        case Op::heartbeat: reply("OK HEARTBEAT\n"); break;
-        case Op::note: reply("OK NOTE\n"); break;
-        case Op::freq: reply("OK FREQ\n"); break;
-        case Op::sync: reply("OK SYNC\n"); break;
-        case Op::dir: reply("OK DIR\n"); break;
-        case Op::stop: reply("OK STOP\n"); break;
-        case Op::caps:
-            reply("OK CAPS %u %u %u %u %u %u %u %u %u\n", stream_version, channel_count,
-                  stream_capacity, static_cast<unsigned>(min_hz * 1000),
-                  static_cast<unsigned>(max_hz * 1000), max_duration_ms, stream_lead_ms,
-                  stream_prefill_ms, stream_last_ms);
-            break;
-        case Op::bstat: {
-            const auto info = control_.stream_status();
-            reply("OK BSTAT %u %s %u %u %u\n", info.id, stream_name(info.state), info.position_ms,
-                  info.horizon_ms, info.free);
-            break;
-        }
-        case Op::begin: reply("OK BEGIN %u\n", control_.stream_status().id); break;
-        case Op::add: reply("OK ADD\n"); break;
-        case Op::advance: reply("OK ADV\n"); break;
-        case Op::end: reply("OK END\n"); break;
-        case Op::start: reply("OK START\n"); break;
-        case Op::clear: reply("OK CLEAR\n"); break;
-        }
+        char response[response_buffer_size];
+        enqueue(response, handle_line(control_, line, response, sizeof(response)), sizeof(response));
     }
 
     Controller& control_;

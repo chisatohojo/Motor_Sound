@@ -12,7 +12,7 @@ from tkinter import filedialog, ttk
 from .arrangement import MODES, Assignment, Route, arrange
 from .diagnostics import RATINGS, TEST_IDS
 from .midi import read_midi
-from .player import Frame
+from .player import Frame, limited_end
 from .profiles import (PROFILE_PATH, apply_observations, load_player_settings, load_profiles,
                        note_name, read_observations, save_profiles, sweep_points)
 from .worker import Worker
@@ -95,7 +95,7 @@ def style_window(root):
     style.configure("Error.TLabel", background=BG, foreground="#ffadad")
     style.configure("Muted.TLabel", foreground=MUTED)
     style.configure("Song.TLabel", font=("Segoe UI", 17, "bold"))
-    style.configure("Card.TLabelframe", background=PANEL, bordercolor=EDGE, padding=12)
+    style.configure("Card.TLabelframe", background=PANEL, bordercolor=EDGE, padding=8)
     style.configure("Card.TLabelframe.Label", background=PANEL, foreground=INK, font=("Segoe UI", 11, "bold"))
     style.configure("TNotebook", background=BG, borderwidth=0)
     style.configure("TNotebook.Tab", padding=(16, 7), background=BG)
@@ -157,6 +157,7 @@ class App:
         self.now_text = tk.StringVar(root, "00:00.0 / 00:00.0")
         self.tempo_text = tk.StringVar(root, "100%")
         self.play_label = tk.StringVar(root, "再生")
+        self.pulse_limits = tk.StringVar(root)
         self.seek = tk.DoubleVar(root)
         self.speed = tk.DoubleVar(root, 100)
         self.sweep_feedback = tk.StringVar(root, "CSV に観察結果を保存できます。")
@@ -260,23 +261,49 @@ class App:
         self.motor_strip = ttk.Frame(self.home)
         self.motor_strip.pack(fill="x", pady=(0, 8))
         self.rebuild_motor_cards()
-        graph = self.card(self.home, "ピアノロール · 補正後の音符")
-        graph.pack(fill="both", expand=True, pady=(0, 8))
-        self.roll = tk.Canvas(graph, height=108, bg=BG, highlightthickness=0)
+        self.lower = ttk.Frame(self.home)
+        self.lower.pack(fill="both", expand=True)
+        self.lower.rowconfigure(0, weight=1)
+        self.lower.columnconfigure(0, weight=3, uniform="dashboard")
+        self.lower.columnconfigure(1, weight=2, uniform="dashboard")
+        self.compact = None
+        self.graph = self.card(self.lower, "ピアノロール · 補正後の音符")
+        self.roll = tk.Canvas(self.graph, height=108, bg=BG, highlightthickness=0)
         self.roll.pack(fill="both", expand=True)
         self.roll.bind("<Configure>", lambda _: self.draw(force=True))
-        log = self.card(self.home, "ログ")
-        log.pack(side="bottom", fill="x", before=graph)
-        ttk.Button(log, text="エクスポート", command=self.export_logs).pack(side="right", padx=(10, 0))
-        self.log_box = text_area(log, 3)
-        self.log_box.pack(fill="x")
+        self.pulse_label = ttk.Label(self.graph, textvariable=self.pulse_limits, style="Muted.TLabel")
+        self.log_panel = self.card(self.lower, "ログ")
+        self.log_export = ttk.Button(self.log_panel, text="エクスポート", command=self.export_logs)
+        self.log_box = text_area(self.log_panel, 2)
+        self.log_box.configure(width=20)
+        self.home.bind("<Configure>", self.reflow)
+        self.reflow()
+
+    def reflow(self, _=None):
+        compact = self.root.winfo_height() < 805
+        if self.compact == compact:
+            return
+        self.compact = compact
+        self.log_export.pack_forget()
+        self.log_box.pack_forget()
+        if compact:
+            self.graph.grid(row=0, column=0, columnspan=1, sticky="nsew", padx=(0, 8), pady=0)
+            self.log_panel.grid(row=0, column=1, columnspan=1, sticky="nsew")
+            self.log_export.pack(side="bottom", anchor="e", pady=(4, 0))
+            self.log_box.pack(fill="both", expand=True)
+        else:
+            self.graph.grid(row=0, column=0, columnspan=2, sticky="nsew", padx=0, pady=(0, 8))
+            self.log_panel.grid(row=1, column=0, columnspan=2, sticky="ew")
+            self.log_export.pack(side="right", padx=(10, 0))
+            self.log_box.pack(fill="x")
 
     def rebuild_motor_cards(self):
         for widget in self.motor_strip.winfo_children():
             widget.destroy()
         self.motor_cards.clear()
         for profile in self.active_profiles():
-            card = self.card(self.motor_strip, f"{profile.name} · CH {profile.id}")
+            card = self.card(self.motor_strip, f"{profile.name} · CH {profile.id}"
+                             f"  |  推奨 {profile.recommended_min_hz:.1f}–{profile.recommended_max_hz:.1f} Hz")
             card.pack(side="left", fill="both", expand=True, padx=(0, 8))
             var = tk.StringVar(self.root, "停止中")
             ttk.Label(card, textvariable=var, justify="left", width=45).pack(side="left", anchor="w")
@@ -360,8 +387,12 @@ class App:
         ttk.Checkbutton(scan, text="各発音を評価", variable=self.rated).grid(row=3, column=2, columnspan=2, sticky="w")
         buttons = ttk.Frame(scan)
         buttons.grid(row=4, columnspan=4, sticky="w", pady=8)
-        ttk.Button(buttons, text="単音試聴", command=lambda: self.run_sweep(single=True)).pack(side="left", padx=(0, 4))
-        ttk.Button(buttons, text="スイープ開始", command=self.run_sweep).pack(side="left", padx=4)
+        self.scan_buttons = [
+            ttk.Button(buttons, text="単音試聴", command=lambda: self.run_sweep(single=True)),
+            ttk.Button(buttons, text="スイープ開始", command=self.run_sweep),
+        ]
+        for button in self.scan_buttons:
+            button.pack(side="left", padx=(0, 6))
         ttk.Button(buttons, text="停止", style="Stop.TButton", command=self.stop).pack(side="left", padx=4)
         ttk.Label(scan, textvariable=self.sweep_feedback, wraplength=390, justify="left").grid(
             row=5, columnspan=4, sticky="w", pady=4)
@@ -507,7 +538,7 @@ class App:
         if song.unpaired:
             counts += f"  ·  対応なし音符 {song.unpaired}"
         self.song_stats.set(details + "\n" + counts)
-        self.seek_bar.configure(to=max(1, song.duration_us / 1e6))
+        self.seek_bar.configure(to=max(0.001, song.duration_us / 1e6))
         self.timeline_lanes = {}
         for profile in profiles:
             tones = [tone for tone in arrangement.tones if tone.motor == profile.id]
@@ -528,11 +559,15 @@ class App:
         self.worker.submit("stop")
         self.rate_button.configure(state="disabled")
 
-    def change_seek(self, _):
+    def change_seek(self, event):
+        if event and event.type == tk.EventType.KeyRelease and event.keysym not in ("Left", "Right", "Home", "End"):
+            return
         self.seek_drag = False
         self.worker.submit("seek", round(self.seek.get() * 1_000_000))
 
-    def change_speed(self, _):
+    def change_speed(self, event):
+        if event and event.type == tk.EventType.KeyRelease and event.keysym not in ("Left", "Right", "Home", "End"):
+            return
         self.worker.submit("speed", round(self.speed.get()))
 
     def refresh_controls(self):
@@ -541,15 +576,21 @@ class App:
         self.play_button.configure(state="normal" if playable else "disabled")
         live = self.connected and not self.preview.get() and not self.diagnostic_running
         self.test_button.configure(state="normal" if live else "disabled")
+        for button in self.scan_buttons:
+            button.configure(state="normal" if live else "disabled")
         self.test.configure(state="disabled" if self.diagnostic_running else "readonly")
 
     def profile(self):
         return next(profile for profile in self.profiles if profile.id == int(self.profile_id.get()))
 
+    @staticmethod
+    def profile_text(value):
+        return f"{value:.6f}".rstrip("0").rstrip(".") if isinstance(value, float) else str(value)
+
     def load_profile_editor(self):
         profile = self.profile()
         for key, var in self.profile_vars.items():
-            var.set(str(getattr(profile, key)))
+            var.set(self.profile_text(getattr(profile, key)))
         self.enabled.set(profile.enabled)
         self.role.set(profile.role)
         self.avoid.set(", ".join(f"{low:g}-{high:g}" for low, high in profile.avoid_hz))
@@ -579,10 +620,14 @@ class App:
 
     def apply_settings(self):
         try:
-            fields = {key: cast(self.profile_vars[key].get().strip()) for key, _, cast in PROFILE_FIELDS}
+            profile = self.profile()
+            fields = {}
+            for key, _, cast in PROFILE_FIELDS:
+                value, original = self.profile_vars[key].get().strip(), getattr(profile, key)
+                fields[key] = original if value == self.profile_text(original) else cast(value)
             avoid = tuple(tuple(map(float, part.strip().split("-"))) for part in self.avoid.get().split(",")
                           if part.strip())
-            self.replace_profile(replace(self.profile(), **fields, avoid_hz=avoid,
+            self.replace_profile(replace(profile, **fields, avoid_hz=avoid,
                                          enabled=self.enabled.get(), role=self.role.get()))
         except (OSError, TypeError, ValueError) as exc:
             self.show_error(str(exc))
@@ -670,6 +715,12 @@ class App:
         if not self.seek_drag:
             self.seek.set(frame.position_us / 1e6)
         self.now_text.set(f"{timecode(frame.position_us)} / {timecode(duration)}")
+        if frame.truncated or frame.too_short:
+            self.pulse_limits.set(f"発音上限で短縮 {frame.truncated} 件  ·  最短時間未満 {frame.too_short} 件")
+            if not self.pulse_label.winfo_manager():
+                self.pulse_label.pack(anchor="w", pady=(2, 0))
+        elif self.pulse_label.winfo_manager():
+            self.pulse_label.pack_forget()
         if self.song:
             times = [tempo.start_us for tempo in self.song.tempos]
             tempo = self.song.tempos[max(0, bisect_right(times, frame.position_us) - 1)]
@@ -685,24 +736,25 @@ class App:
             status = "無効" if not profile.enabled else "ミュート" if self.mutes[profile.id].get() else "停止中"
             route = self.route_fields.get(profile.id)
             track = f"Track {route[0].get() or '全'} / ch {route[1].get() or '全'}" if route and self.mode.get() == "TRACK" else "自動選択"
-            recommendation = f"推奨 {profile.recommended_min_hz:.1f}–{profile.recommended_max_hz:.1f} Hz"
-            details = recommendation
+            details = "STEP —  ·  PWM 設定 —"
             if event:
                 tone = event.tone
                 status = f"{'仮想発音' if self.preview.get() else '発音中'}  {note_name(tone.note)} · MIDI {tone.note}"
                 if tone.note != tone.source.number:
                     status += f"（{note_name(tone.source.number)} から補正）"
-                track = f"Track {tone.source.track} / MIDI ch {tone.source.channel}"
+                title = self.song.tracks[tone.source.track - 1] if self.song else ""
+                track = f"T{tone.source.track} {title[:24]} / MIDI ch {tone.source.channel}"
                 actual = (f"{measured.actual_hz:.3f} Hz" if measured and measured.state == "playing"
                           and abs(measured.requested_hz - event.millihz / 1000) < 0.001 else "—")
-                details = f"STEP {event.millihz / 1000:.3f} Hz  ·  PWM 設定 {actual}\n{recommendation}"
+                details = f"STEP {event.millihz / 1000:.3f} Hz  ·  PWM 設定 {actual}"
             self.motor_cards[profile.id].set(f"{status}\n{self.mode.get()} · {track}\n{details}")
         self.draw()
 
     def draw(self, force=False):
         width, height = self.roll.winfo_width(), self.roll.winfo_height()
         position = self.frame.position_us
-        key = (position // 80000, width, height)
+        rate = round(self.speed.get())
+        key = (position // 80000, width, height, rate)
         if not force and self.last_draw == key:
             return
         self.last_draw = key
@@ -715,7 +767,7 @@ class App:
             return
         left, right = 103, width - 9
         start = max(0, position - 1_300_000)
-        end = start + 5_000_000
+        end = start + max(3_000_000, min(5_000_000, round((right - left) / 160 * 1_000_000)))
         x = lambda at: left + (at - start) / (end - start) * (right - left)
         for tick in range(round(start / 1_000_000) * 1_000_000, end, 1_000_000):
             if tick < start:
@@ -733,7 +785,10 @@ class App:
             for tone in tones[index:index + 160]:
                 if tone.start_us >= end:
                     break
-                x1, x2 = x(max(start, tone.start_us)), x(min(end, tone.end_us))
+                stop = limited_end(tone, rate)
+                if stop <= start or stop - tone.start_us < tone.min_ms * 10 * rate:
+                    continue
+                x1, x2 = x(max(start, tone.start_us)), x(min(end, stop))
                 pitch = min(1, max(0, (tone.note - 48) / 49))
                 y = top + 3 + (1 - pitch) * max(1, lane_height - 17)
                 self.roll.create_rectangle(x1, y, max(x1 + 1, x2), y + 11, fill=color, outline="")
