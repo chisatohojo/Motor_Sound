@@ -126,9 +126,19 @@ def load_profiles(path: Path = PROFILE_PATH) -> tuple[MotorProfile, ...]:
         raise ValueError(f"モータープロファイルを読めません ({path})。") from exc
 
 
-def save_profiles(profiles: tuple[MotorProfile, ...], path: Path = PROFILE_PATH) -> None:
+def load_player_settings(path: Path = PROFILE_PATH) -> dict:
+    try:
+        return json.loads(path.read_text(encoding="utf-8")).get("player", {})
+    except (FileNotFoundError, ValueError, AttributeError):
+        return {}
+
+
+def save_profiles(profiles: tuple[MotorProfile, ...], path: Path = PROFILE_PATH,
+                  *, settings: dict | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = {"schema": 1, "motors": [asdict(profile) for profile in profiles]}
+    if settings is not None:
+        payload["player"] = settings
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=path.parent,
                                      prefix=path.name + ".", delete=False) as stream:
         temporary = Path(stream.name)

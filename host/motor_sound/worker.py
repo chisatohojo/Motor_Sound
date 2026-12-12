@@ -1,0 +1,223 @@
+import threading
+from collections import deque
+from queue import Empty, Queue
+from time import monotonic, sleep
+
+from serial.tools import list_ports
+
+from .device import DeviceError, NoCommunication, connect
+from .diagnostics import hardware_test, sweep
+from .player import Player, capabilities
+
+
+class Worker:
+    """All COM I/O takes place on this thread, including diagnostics and cleanup."""
+
+    def __init__(self, *, connector=connect, ports=list_ports.comports):
+        self.messages = Queue()
+        self._ratings = Queue()
+        self._jobs = deque()
+        self._guard = threading.Lock()
+        self._cancel = threading.Event()
+        self.closed = threading.Event()
+        self.connector, self.ports = connector, ports
+        self.player = Player(self.log)
+        self.preview = False
+        self.connected_port = None
+        self._firmware_alerts = None
+        self.thread = threading.Thread(target=self._run, name="motor-sound-com", daemon=True)
+        self.thread.start()
+
+    def emit(self, kind, data):
+        self.messages.put((kind, data))
+
+    def log(self, message):
+        self.emit("log", str(message))
+
+    def submit(self, job, *args):
+        with self._guard:
+            if self.closed.is_set():
+                return
+            if job == "close":
+                self._jobs.clear()
+            elif job in ("stop", "mode", "disconnect"):
+                preserved = {"load", "loop", "mode"} if job == "stop" else {"load", "loop"}
+                self._jobs = deque(entry for entry in self._jobs if entry[0] in preserved)
+            if job in ("stop", "close", "mode", "disconnect", "connect", "load", "pause", "seek", "speed"):
+                self._cancel.set()
+            if job in ("stop", "close", "mode", "disconnect"):
+                self._jobs.appendleft((job, args))
+            else:
+                self._jobs.append((job, args))
+
+    def rating(self, value, notes):
+        self._ratings.put((value, notes))
+
+    def _checkpoint(self):
+        if self._cancel.is_set():
+            raise InterruptedError
+
+    def _open(self, port):
+        self._disconnect()
+        device = self.connector(port, None)
+        self.player.device = device
+        device.checkpoint = self._checkpoint
+        self.connected_port = getattr(device.wire, "port", port or "Pico 2")
+        try:
+            self.player.caps = capabilities(device)
+        except DeviceError as exc:
+            raise DeviceError(f"FW {device.version.firmware} · {exc}") from exc
+        self.log(f"{self.connected_port} 接続 · FW {device.version.firmware}")
+        self.emit("connection", (self.connected_port, device.version.firmware, self.player.caps.channels))
+
+    def _disconnect(self):
+        device = self.player.device
+        try:
+            if device:
+                try:
+                    self.player.halt(emergency=True)
+                finally:
+                    device.wire.close()
+        finally:
+            self.player.device = self.player.caps = None
+            self.connected_port = None
+            self._firmware_alerts = None
+            self.emit("connection", None)
+
+    def _device(self):
+        if self.preview or self.player.device is None:
+            raise DeviceError("実機モードで対応する Pico に接続してください。")
+        return self.player.device
+
+    def _report(self, item):
+        self.log(item)
+        self.emit("diagnostic", str(item))
+
+    def _review(self, reading):
+        self.emit("sweep_sample", reading)
+        while True:
+            try:
+                self._checkpoint()
+            except InterruptedError:
+                # The CLI sweep helper preserves the last completed row on interruption.
+                raise KeyboardInterrupt from None
+            try:
+                return self._ratings.get(timeout=0.05)
+            except Empty:
+                pass
+
+    def _handle(self, job, args):
+        player = self.player
+        if job == "mode":
+            self._disconnect()
+            player.stop()
+            self.preview = args[0]
+            self.emit("mode", self.preview)
+        elif job == "ports" and not self.preview:
+            self.emit("ports", tuple((port.device, port.description)
+                                    for port in sorted(self.ports(), key=lambda port: port.device)))
+        elif job == "connect" and not self.preview:
+            self._open(args[0])
+        elif job == "disconnect":
+            self._disconnect()
+            self.log("切断")
+        elif job == "load":
+            player.load(*args)
+        elif job == "play":
+            player.play(self.preview)
+        elif job == "pause":
+            player.pause()
+        elif job == "stop":
+            player.stop(emergency=True)
+        elif job == "seek":
+            player.move(args[0])
+        elif job == "speed":
+            player._advance_position_only()
+            player.move(player.position_us, rate=args[0])
+        elif job == "loop":
+            player.loop = args[0]
+        elif job in ("audition", "sweep", "diagnostic"):
+            device = self._device()
+            player.halt(emergency=True)
+            self.emit("operation", job)
+            original_log = device.log
+            try:
+                if job == "audition":
+                    profile, hz, ms = args
+                    device.direction(profile.id, profile.direction)
+                    device.freq(profile.id, hz, ms)
+                    self.log(device.wait_idle((profile.id,), ms))
+                elif job == "diagnostic":
+                    device.log = lambda direction, line: self._report(f"{direction} {line}")
+                    hardware_test(device, args[0], self._report)
+                    self.emit("diagnostic", f"{args[0]} の CLI 処理終了。観察結果を記録してください。")
+                else:
+                    output, profile, frequencies, ms, rest_ms, rated = args
+                    while not self._ratings.empty():
+                        self._ratings.get_nowait()
+                    sweep(device, output, profile.id, frequencies, ms, rest_ms,
+                          profile.direction, self._review if rated else None)
+                    self.emit("sweep_done", output)
+            finally:
+                try:
+                    device.stop()
+                finally:
+                    device.log = original_log
+                    self.emit("operation", None)
+
+    def _run(self):
+        last_frame = 0.0
+        next_alert = 0.0
+        try:
+            while True:
+                job = None
+                with self._guard:
+                    if self._jobs:
+                        job, args = self._jobs.popleft()
+                        if not self._jobs:
+                            self._cancel.clear()
+                if job == "close":
+                    break
+                try:
+                    if job is not None:
+                        self._handle(job, args)
+                    frame = self.player.update() if not self._cancel.is_set() else None
+                    now = monotonic()
+                    if frame is not None and now >= last_frame + 0.04:
+                        self.emit("frame", frame)
+                        last_frame = now
+                    device = self.player.device
+                    if not self._cancel.is_set() and device and now >= next_alert:
+                        info = frame.channels if frame is not None else None
+                        if self.player.stream is None:
+                            info = device.status()
+                        if info is not None:
+                            alerts = (info.last_stop, info.last_error)
+                            if alerts != self._firmware_alerts:
+                                if (info.last_stop in ("WATCHDOG", "TIMEOUT", "USB_LOST", "BUFFER")
+                                        or info.last_error != "NONE"):
+                                    self.log(f"Pico 状態 {info.last_stop} / {info.last_error}")
+                                self._firmware_alerts = alerts
+                        next_alert = now + 0.6
+                except (InterruptedError, KeyboardInterrupt):
+                    pass
+                except (DeviceError, OSError, ValueError) as exc:
+                    self.log(f"異常 · {exc}")
+                    self.emit("error", str(exc))
+                    device = self.player.device
+                    try:
+                        if job == "connect" or isinstance(exc, NoCommunication) or (device and not device.synced):
+                            self._disconnect()
+                        else:
+                            self.player.halt(emergency=True)
+                    except (DeviceError, OSError) as stop_error:
+                        self.log(f"STOP 応答なし · {stop_error}")
+                    self.emit("operation", None)
+                if job is None:
+                    sleep(0.012)
+        finally:
+            try:
+                self._disconnect()
+            except (DeviceError, OSError) as exc:
+                self.log(f"終了時 STOP 応答なし · {exc}")
+            self.closed.set()

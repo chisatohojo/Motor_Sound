@@ -62,7 +62,7 @@ class Status:
     clock_hz: int
     last_stop: str
     last_error: str
-    channels: tuple[Channel, Channel]
+    channels: tuple[Channel, ...]
 
     def channel(self, number: int) -> Channel:
         return self.channels[number - 1]
@@ -73,12 +73,14 @@ def parse_status(payload: str) -> Status:
         value = json.loads(payload)
         if not isinstance(value, dict):
             raise ValueError
-        first, second = (Channel(**entry) for entry in value["channels"])
+        channels = tuple(Channel(**entry) for entry in value["channels"])
+        if not channels:
+            raise ValueError
         if type(value["clock_hz"]) is not int or value["clock_hz"] <= 0:
             raise ValueError
         if not all(isinstance(value[key], str) for key in ("last_stop", "last_error")):
             raise ValueError
-        for number, channel in enumerate((first, second), 1):
+        for number, channel in enumerate(channels, 1):
             if (
                 type(channel.channel) is not int or channel.channel != number
                 or channel.state not in ("idle", "pending", "playing")
@@ -91,7 +93,7 @@ def parse_status(payload: str) -> Status:
                 ))
             ):
                 raise ValueError
-        return Status(value["clock_hz"], value["last_stop"], value["last_error"], (first, second))
+        return Status(value["clock_hz"], value["last_stop"], value["last_error"], channels)
     except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise DeviceError("STATUS の応答形式が不正です。") from exc
 
@@ -108,6 +110,7 @@ class Device:
         self.version: Version | None = None
         self.next_heartbeat = 0.0
         self.synced = True
+        self.checkpoint = None
 
     def _write(self, data: bytes) -> None:
         if self.log:
@@ -115,7 +118,10 @@ class Device:
         if self.wire.write(data) != len(data):
             raise DeviceError("送信が途中で停止しました。")
 
-    def _request(self, command: str, expected: str, *, reply_timeout=REPLY_TIMEOUT) -> str:
+    def _request(self, command: str, expected: str, *, reply_timeout=REPLY_TIMEOUT,
+                 interruptible=True) -> str:
+        if interruptible and self.checkpoint:
+            self.checkpoint()
         if not self.synced:
             raise DeviceError("通信が中断されました。")
         data = command.encode("ascii")
@@ -207,8 +213,10 @@ class Device:
         self.command(f"DIR {channel} {value}")
 
     def stop(self) -> None:
+        if self.version is None:
+            raise DeviceError("STOP の前に機器を識別してください。")
         if self.synced:
-            self.command("STOP")
+            self._request("STOP", "STOP", interruptible=False)
         else:
             # End a potentially partial frame, then issue STOP without matching a stale reply.
             self._write(b"\nSTOP\n")
@@ -216,13 +224,15 @@ class Device:
     def wait(self, seconds: float, *, heartbeat=True) -> None:
         end = self.clock() + seconds
         while self.clock() < end:
+            if self.checkpoint:
+                self.checkpoint()
             if heartbeat:
                 self.heartbeat_if_due()
             delay = end - self.clock()
             if heartbeat:
                 delay = min(delay, self.next_heartbeat - self.clock())
             if delay > 0:
-                self.sleep(delay)
+                self.sleep(min(delay, 0.04) if self.checkpoint else delay)
 
     def wait_idle(self, channels: tuple[int, ...], ms: int) -> Status:
         end = self.clock() + ms / 1000 + 0.75
