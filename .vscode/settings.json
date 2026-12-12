@@ -1,0 +1,6 @@
+{
+  "cmake.configureOnOpen": false,
+  "python.defaultInterpreterPath": "${workspaceFolder}/.venv/Scripts/python.exe",
+  "C_Cpp.default.compileCommands": "${workspaceFolder}/build/pico2/compile_commands.json",
+  "files.encoding": "utf8"
+}
