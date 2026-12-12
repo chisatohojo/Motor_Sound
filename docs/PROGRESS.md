@@ -9,8 +9,12 @@
 - VS Code タスク、[開発環境](DEVELOPMENT.md)、[ハードウェア](HARDWARE.md)、[通信仕様](PROTOCOL.md)、[実機試験手順](HARDWARE_TESTS.md)、[スイープ手順](SWEEP.md)、[ロードマップ](ROADMAP.md) を整備した。
 - 公開先は GitHub の `origin/main`。最新のコミットは `git log -1 --oneline`、公開先の参照先は `git ls-remote origin refs/heads/main` で確認できる。
 
-## 残作業
+## Phase 1 実機試験完了
 
-- 実機への書き込み、モーターの励磁・演奏、T01–T12 は未実施。書き込み後は 12 V を切った状態で T01 から確認する。
-- USB 切断時の実信号、STEP/DIR のタイミング、2台の同期開始は実機で確認する。
-- 音量、音響周波数、共振、脱調限界、長時間の温度特性、実用音域は未評価。実機試験後に Phase 2 の比較スイープを行う。
+- ユーザーがファームウェア `985ed232f8765c60e8357ef52acd6f316b88469b` で T01–T12 の全項目を確認した。実機 12/12 PASS。再開時の自動テストも C++ 12/12、Python 27/27 PASS。[実機試験記録](PHASE1_RESULTS.md)
+- STEP 波形、同期開始の時間差、音響周波数、音圧、脱調限界、長時間の温度特性は未計測または未評価。初回 COM 自動検出失敗の原因・解消操作も未確認。
+- 既存の UF2・ELF・MAP を `artifacts/phase1-985ed23/` に退避した。
+
+## Phase 2・3・4A
+
+- 残作業はモータープロファイル、MIDI 解析・割り当て、Pico 上の先行バッファ、Windows GUI とプレビュー、自動テスト・ドキュメント、新ビルドの公開。

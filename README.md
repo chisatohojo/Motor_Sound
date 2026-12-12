@@ -2,6 +2,8 @@
 
 Pico 2 と A4988 2台でステッピングモーターを駆動する、Floppotron 風の機械式楽器です。Phase 1 では Windows の CLI から USB CDC で発音を指示し、Pico 2 の独立した PWM スライスで STEP を生成します。
 
+Phase 1 の実機試験はユーザー確認で **12/12 PASS** でした。低音域のガタつきと初回 COM 自動検出の失敗が報告されています。[実機試験記録](docs/PHASE1_RESULTS.md)
+
 ## セットアップ・ビルド・テスト
 
 Windows x64、Git、Python 3.10 以降が必要です。リポジトリ直下の PowerShell から実行します。
