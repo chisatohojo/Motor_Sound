@@ -6,3 +6,5 @@
 __pycache__/
 .pytest_cache/
 *.egg-info/
+/config/motor_profiles.local.json
+/config/motor_profiles.local.json.*

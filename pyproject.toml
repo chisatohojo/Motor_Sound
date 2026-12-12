@@ -15,6 +15,9 @@ motor_sound = "motor_sound.cli:main"
 package-dir = {"" = "host"}
 packages = ["motor_sound"]
 
+[tool.setuptools.package-data]
+motor_sound = ["default_profiles.json"]
+
 [tool.pytest.ini_options]
 pythonpath = ["host"]
 testpaths = ["host/tests"]

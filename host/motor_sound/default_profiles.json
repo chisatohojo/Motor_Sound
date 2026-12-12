@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "motors": [
+    {"id": 1, "name": "Motor 1", "role": "melody", "evaluated": false},
+    {"id": 2, "name": "Motor 2", "role": "accompaniment", "evaluated": false}
+  ]
+}
