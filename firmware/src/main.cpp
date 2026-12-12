@@ -3,6 +3,7 @@
 #include "hardware/clocks.h"
 #include "hardware/pwm.h"
 #include "hardware/watchdog.h"
+#include "pico/rand.h"
 #include "pico/stdlib.h"
 #include "tusb.h"
 
@@ -194,6 +195,24 @@ private:
         case Op::sync: reply("OK SYNC\n"); break;
         case Op::dir: reply("OK DIR\n"); break;
         case Op::stop: reply("OK STOP\n"); break;
+        case Op::caps:
+            reply("OK CAPS %u %u %u %u %u %u %u %u %u\n", stream_version, channel_count,
+                  stream_capacity, static_cast<unsigned>(min_hz * 1000),
+                  static_cast<unsigned>(max_hz * 1000), max_duration_ms, stream_lead_ms,
+                  stream_prefill_ms, stream_last_ms);
+            break;
+        case Op::bstat: {
+            const auto info = control_.stream_status();
+            reply("OK BSTAT %u %s %u %u %u\n", info.id, stream_name(info.state), info.position_ms,
+                  info.horizon_ms, info.free);
+            break;
+        }
+        case Op::begin: reply("OK BEGIN %u\n", control_.stream_status().id); break;
+        case Op::add: reply("OK ADD\n"); break;
+        case Op::advance: reply("OK ADV\n"); break;
+        case Op::end: reply("OK END\n"); break;
+        case Op::start: reply("OK START\n"); break;
+        case Op::clear: reply("OK CLEAR\n"); break;
         }
     }
 
@@ -215,7 +234,7 @@ extern "C" void tud_cdc_line_state_cb(uint8_t, bool dtr, bool) {
 
 int main() {
     static PicoMotors motors;
-    static Controller control(motors, clock_get_hz(clk_sys), watchdog_enable_caused_reboot());
+    static Controller control(motors, clock_get_hz(clk_sys), watchdog_enable_caused_reboot(), get_rand_32());
     static Transport usb(control);
     transport = &usb;
     tusb_rhport_init_t config{TUSB_ROLE_DEVICE, TUSB_SPEED_FULL};

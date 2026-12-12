@@ -69,13 +69,14 @@ std::optional<Pwm> plan_pwm(uint32_t clock_hz, double hz) {
 
 const char* error_name(Error error) {
     constexpr const char* names[] = {"NONE", "COMMAND", "SYNTAX", "CHANNEL", "RANGE", "LINE",
-                                     "PWM", "TX_OVERFLOW"};
+                                     "PWM", "TX_OVERFLOW", "SESSION", "BUSY", "ORDER",
+                                     "BUFFER_FULL", "UNDERRUN"};
     return names[static_cast<unsigned>(error)];
 }
 
 const char* stop_name(Stop reason) {
     constexpr const char* names[] = {"BOOT", "WATCHDOG", "COMPLETE", "STOP", "TIMEOUT",
-                                     "USB_LOST", "DIR"};
+                                     "USB_LOST", "DIR", "BUFFER"};
     return names[static_cast<unsigned>(reason)];
 }
 
@@ -85,7 +86,7 @@ const char* state_name(State state) {
 }
 
 Error parse(std::string_view line, Command& command) {
-    std::array<std::string_view, 5> tokens;
+    std::array<std::string_view, 6> tokens;
     unsigned count = 0;
     while (true) {
         const auto start = line.find_first_not_of(" \t");
@@ -103,7 +104,10 @@ Error parse(std::string_view line, Command& command) {
     constexpr Definition commands[] = {
         {"PING", Op::ping, 1}, {"VERSION", Op::version, 1}, {"STATUS", Op::status, 1},
         {"HEARTBEAT", Op::heartbeat, 1}, {"NOTE", Op::note, 4}, {"FREQ", Op::freq, 4},
-        {"SYNC", Op::sync, 4}, {"DIR", Op::dir, 3}, {"STOP", Op::stop, 1}
+        {"SYNC", Op::sync, 4}, {"DIR", Op::dir, 3}, {"STOP", Op::stop, 1},
+        {"CAPS", Op::caps, 1}, {"BEGIN", Op::begin, 1}, {"ADD", Op::add, 6},
+        {"ADV", Op::advance, 3}, {"END", Op::end, 3}, {"BSTAT", Op::bstat, 1},
+        {"START", Op::start, 2}, {"CLEAR", Op::clear, 2}
     };
     command = {};
     for (const auto& def : commands) {
@@ -111,6 +115,11 @@ Error parse(std::string_view line, Command& command) {
         if (count != def.count) return Error::syntax;
         command.op = def.op;
         if (count == 1) return Error::none;
+        if (def.op >= Op::caps) {
+            for (unsigned i = 1; i < count; ++i)
+                if (!integer(tokens[i], command.args[i - 1])) return Error::syntax;
+            return Error::none;
+        }
         unsigned channel = 1;
         if (def.op != Op::sync) {
             if (!integer(tokens[1], channel)) return Error::syntax;
@@ -171,8 +180,9 @@ void LineReader::reset() {
     cr_ = invalid_ = overflow_ = false;
 }
 
-Controller::Controller(MotorDriver& driver, uint32_t clock, bool watchdog_reset)
+Controller::Controller(MotorDriver& driver, uint32_t clock, bool watchdog_reset, unsigned session_seed)
     : last_stop(watchdog_reset ? Stop::watchdog : Stop::boot), clock_hz(clock), driver_(driver) {
+    stream_.id = session_seed % 999999999;
     driver_.stop(all_channels);
 }
 
@@ -195,12 +205,17 @@ void Controller::stop(Mask mask) {
 }
 
 Error Controller::execute(const Command& command) {
+    if (command.op >= Op::caps) return stream_command(command);
     if (command.op == Op::stop) {
-        stop(all_channels);
-        last_stop = Stop::stop;
+        if (stream_.open()) close_stream(StreamState::stopped, Stop::stop);
+        else {
+            stop(all_channels);
+            last_stop = Stop::stop;
+        }
     } else if (command.op == Op::heartbeat) {
         lease_ = driver_.now_us() + timeout_ms * 1000;
     } else if (command.op == Op::dir) {
+        if (stream_.open()) return Error::busy;
         stop(command.mask);
         for (unsigned i = 0; i < channel_count; ++i) {
             if (!(command.mask & (1u << i))) continue;
@@ -209,6 +224,7 @@ Error Controller::execute(const Command& command) {
         }
         last_stop = Stop::direction;
     } else if (command.op == Op::freq || command.op == Op::note || command.op == Op::sync) {
+        if (stream_.open()) return Error::busy;
         std::array<Pwm, channel_count> plans{};
         for (unsigned i = 0; i < channel_count; ++i) {
             if (!(command.mask & (1u << i))) continue;
@@ -238,9 +254,12 @@ Error Controller::execute(const Command& command) {
 
 bool Controller::tick(bool start_ready) {
     const auto now = driver_.now_us();
-    if (active() && now >= lease_) {
-        stop(all_channels);
-        last_stop = Stop::timeout;
+    if ((active() || stream_.open()) && now >= lease_) {
+        if (stream_.open()) close_stream(StreamState::fault, Stop::timeout);
+        else {
+            stop(all_channels);
+            last_stop = Stop::timeout;
+        }
         return true;
     }
     Mask ready = 0, done = 0;
@@ -252,7 +271,7 @@ bool Controller::tick(bool start_ready) {
     }
     if (done) {
         stop(done);
-        last_stop = Stop::complete;
+        if (!stream_.open()) last_stop = Stop::complete;
     }
     if (ready) {
         driver_.start(ready);
@@ -265,11 +284,146 @@ bool Controller::tick(bool start_ready) {
             channel.deadline = started + channel.duration_ms * 1000;
         }
     }
-    return false;
+    return tick_stream(now, start_ready);
 }
 
 void Controller::disconnected() {
+    if (stream_.open()) close_stream(StreamState::fault, Stop::usb_lost);
+    else {
+        stop(all_channels);
+        last_stop = Stop::usb_lost;
+    }
+}
+
+const char* stream_name(StreamState state) {
+    constexpr const char* names[] = {"idle", "filling", "armed", "running", "done", "stopped", "fault"};
+    return names[static_cast<unsigned>(state)];
+}
+
+bool Controller::Stream::open() const {
+    return state == StreamState::filling || state == StreamState::armed || state == StreamState::running;
+}
+
+StreamStatus Controller::stream_status() const {
+    return {stream_.id, stream_.state, stream_.position, stream_.horizon, stream_capacity - stream_.size};
+}
+
+void Controller::close_stream(StreamState state, Stop reason) {
     stop(all_channels);
-    last_stop = Stop::usb_lost;
+    stream_.head = stream_.size = stream_.horizon = 0;
+    stream_.state = state;
+    last_stop = reason;
+}
+
+Error Controller::buffer_fault(Error reason) {
+    close_stream(StreamState::fault, Stop::buffer);
+    error = reason;
+    return reason;
+}
+
+void Controller::record(Error value) {
+    error = value;
+    if (value == Error::tx_overflow && stream_.open()) buffer_fault(value);
+}
+
+Error Controller::stream_command(const Command& command) {
+    const auto& arg = command.args;
+    if (command.op == Op::caps || command.op == Op::bstat) return Error::none;
+    if (command.op == Op::begin) {
+        if (stream_.open() || active()) return Error::busy;
+        stream_.id = stream_.id == 999999999 ? 1 : stream_.id + 1;
+        stream_.head = stream_.size = stream_.horizon = stream_.position = stream_.last_at = 0;
+        stream_.last_channel = 0;
+        stream_.end_by_channel.fill(0);
+        stream_.sealed = false;
+        stream_.state = StreamState::filling;
+        error = Error::none;
+        lease_ = driver_.now_us() + timeout_ms * 1000;
+        return Error::none;
+    }
+    if (!stream_.open() || arg[0] != stream_.id) return Error::session;
+    if (command.op == Op::clear) {
+        close_stream(StreamState::stopped, Stop::stop);
+        return Error::none;
+    }
+    if (command.op == Op::start) {
+        if (stream_.state != StreamState::filling || (!stream_.sealed && stream_.horizon < stream_prefill_ms))
+            return Error::busy;
+        stream_.epoch = driver_.now_us() + stream_lead_ms * 1000;
+        stream_.state = StreamState::armed;
+        return Error::none;
+    }
+    if (stream_.sealed) return Error::order;
+    if (arg[1] < stream_.horizon || arg[1] > stream_last_ms)
+        return buffer_fault(Error::order);
+    if (command.op == Op::add) {
+        const unsigned at = arg[1], channel = arg[2], mhz = arg[3], duration = arg[4];
+        if (channel < 1 || channel > channel_count) return buffer_fault(Error::channel);
+        if (duration < min_duration_ms || duration > max_duration_ms || duration > stream_last_ms - at)
+            return buffer_fault(Error::range);
+        if (at < stream_.last_at || (at == stream_.last_at && channel <= stream_.last_channel)
+                || at < stream_.end_by_channel[channel - 1])
+            return buffer_fault(Error::order);
+        if (stream_.size == stream_capacity) return buffer_fault(Error::buffer_full);
+        const auto pwm = plan_pwm(clock_hz, mhz / 1000.0);
+        if (!pwm) return buffer_fault(Error::pwm);
+        const auto tail = (stream_.head + stream_.size) % stream_capacity;
+        stream_.events[tail] = {at, channel, duration, *pwm};
+        ++stream_.size;
+        stream_.last_at = at;
+        stream_.last_channel = channel;
+        stream_.end_by_channel[channel - 1] = at + duration;
+        return Error::none;
+    }
+    if (command.op == Op::end) {
+        if (!arg[1]) return buffer_fault(Error::range);
+        for (auto end : stream_.end_by_channel)
+            if (arg[1] < end) return buffer_fault(Error::order);
+        stream_.sealed = true;
+    }
+    stream_.horizon = arg[1];
+    return Error::none;
+}
+
+bool Controller::tick_stream(uint64_t now, bool start_ready) {
+    if (stream_.state != StreamState::armed && stream_.state != StreamState::running) return false;
+    if (now < stream_.epoch) return false;
+    stream_.state = StreamState::running;
+    const auto elapsed_us = now - stream_.epoch;
+    stream_.position = static_cast<unsigned>(elapsed_us / 1000);
+    if (stream_.position >= stream_.horizon) {
+        stream_.position = stream_.horizon;
+        if (stream_.sealed) close_stream(StreamState::done, Stop::complete);
+        else buffer_fault(Error::underrun);
+        return true;
+    }
+    if (!start_ready || !stream_.size || stream_.events[stream_.head].at > stream_.position)
+        return false;
+    const auto at = stream_.events[stream_.head].at;
+    if (elapsed_us > static_cast<uint64_t>(at) * 1000 + stream_late_us) {
+        buffer_fault(Error::underrun);
+        return true;
+    }
+    Mask mask = 0;
+    while (stream_.size && stream_.events[stream_.head].at == at) {
+        const auto& event = stream_.events[stream_.head];
+        const unsigned index = event.channel - 1;
+        auto& channel = channels[index];
+        const auto end = stream_.epoch + static_cast<uint64_t>(event.at + event.duration) * 1000;
+        if (channel.state != State::idle || now >= end) {
+            buffer_fault(Error::underrun);
+            return true;
+        }
+        driver_.prepare(index, event.pwm);
+        channel.state = State::playing;
+        channel.pwm = event.pwm;
+        channel.duration_ms = event.duration;
+        channel.deadline = end;
+        mask |= 1u << index;
+        stream_.head = (stream_.head + 1) % stream_capacity;
+        --stream_.size;
+    }
+    driver_.start(mask);
+    return false;
 }
 }

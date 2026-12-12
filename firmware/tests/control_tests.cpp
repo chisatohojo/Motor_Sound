@@ -46,11 +46,12 @@ struct FakeDriver final : MotorDriver {
 struct Fixture {
     FakeDriver motor;
     Controller controller{motor, 150000000, false};
-    void command(std::string_view message) {
+    Error send(std::string_view message) {
         Command parsed;
         CHECK(parse(message, parsed) == Error::none);
-        CHECK(controller.execute(parsed) == Error::none);
+        return controller.execute(parsed);
     }
+    void command(std::string_view message) { CHECK(send(message) == Error::none); }
     void at(uint64_t time) {
         motor.clock = time;
         controller.tick();
@@ -234,13 +235,162 @@ void recovery() {
     CHECK(motor.starts.empty() && controller.channels[0].state == State::idle &&
           controller.channels[1].state == State::idle);
 }
+
+void stream_buffer() {
+    Fixture f;
+    f.command("BEGIN");
+    for (unsigned i = 0; i < stream_capacity; ++i)
+        f.command("ADD 1 " + std::to_string(i * 2) + " 1 440000 1");
+    CHECK(f.controller.stream_status().free == 0);
+    f.command("ADV 1 200");
+    f.command("START 1");
+    f.at(stream_lead_ms * 1000);
+    CHECK(f.motor.running == 1 && f.controller.stream_status().free == 1);
+    f.command("ADD 1 300 2 330000 10");
+    CHECK(f.controller.stream_status().free == 0);
+    CHECK(f.send("ADD 1 320 2 330000 1") == Error::buffer_full);
+    CHECK(f.controller.stream_status().free == stream_capacity && !f.motor.energized);
+}
+
+void stream_order() {
+    for (const char* update : {"ADD 1 0 1 440000 1", "ADD 1 0 2 440000 1",
+                               "ADD 1 5 2 440000 5", "END 1 9"}) {
+        Fixture f;
+        f.command("BEGIN");
+        f.command("ADD 1 0 2 440000 10");
+        CHECK(f.send(update) == Error::order);
+        CHECK(f.controller.stream_status().state == StreamState::fault);
+    }
+    Fixture f;
+    f.command("BEGIN");
+    f.command("ADV 1 100");
+    CHECK(f.send("ADD 1 99 1 440000 1") == Error::order);
+    CHECK(f.controller.error == Error::order);
+}
+
+void stream_sync() {
+    Fixture f;
+    f.command("BEGIN");
+    f.command("ADD 1 0 1 262000 30");
+    f.command("ADD 1 0 2 330000 100");
+    f.command("ADD 1 30 1 440000 30");
+    f.command("END 1 125");
+    f.command("START 1");
+    const auto epoch = stream_lead_ms * 1000;
+    f.at(epoch - 1);
+    CHECK(f.motor.energized == 0);
+    f.at(epoch);
+    CHECK(f.motor.starts == std::vector<Mask>{3} && f.motor.running == all_channels);
+    f.at(epoch + 30000);
+    CHECK(f.motor.starts[1] == 1 && f.motor.running == all_channels);
+    f.at(epoch + 60000);
+    CHECK(f.motor.running == 2);
+    f.at(epoch + 100000);
+    CHECK(f.motor.running == 0 && f.motor.energized == 0 && f.controller.stream_status().state == StreamState::running);
+    f.at(epoch + 125000);
+    CHECK(f.controller.stream_status().state == StreamState::done);
+    CHECK(f.controller.last_stop == Stop::complete && f.controller.stream_status().position_ms == 125);
+}
+
+void stream_horizon() {
+    Fixture f;
+    f.command("BEGIN");
+    CHECK(f.send("START 1") == Error::busy);
+    f.command("ADD 1 0 2 330000 400");
+    f.command("ADV 1 150");
+    f.command("START 1");
+    f.at(stream_lead_ms * 1000);
+    CHECK(f.motor.energized != 0);
+    f.at((stream_lead_ms + 150) * 1000);
+    CHECK(f.controller.stream_status().state == StreamState::fault);
+    CHECK(f.controller.error == Error::underrun && f.motor.energized == 0);
+
+    Fixture silent;
+    silent.command("BEGIN");
+    silent.command("END 1 300");
+    silent.command("START 1");
+    silent.at((stream_lead_ms + 80) * 1000);
+    CHECK(silent.controller.stream_status().state == StreamState::running && silent.motor.running == 0);
+    silent.at((stream_lead_ms + 300) * 1000);
+    CHECK(silent.controller.stream_status().state == StreamState::done);
+}
+
+void stream_stop() {
+    Fixture f;
+    f.command("BEGIN");
+    f.command("ADD 1 100 1 440000 100");
+    f.command("END 1 200");
+    f.command("START 1");
+    f.command("STOP");
+    CHECK(f.controller.stream_status().state == StreamState::stopped);
+    CHECK(f.controller.stream_status().free == stream_capacity);
+    f.command("BEGIN");
+    CHECK(f.send("ADD 1 0 1 440000 1") == Error::session);
+    CHECK(f.send("CLEAR 1") == Error::session);
+    f.command("CLEAR 2");
+    f.at(300000);
+    CHECK(f.motor.starts.empty() && f.motor.energized == 0);
+}
+
+void stream_timeout() {
+    Fixture f;
+    f.command("BEGIN");
+    f.command("ADD 1 0 1 440000 5000");
+    f.command("END 1 5000");
+    f.command("START 1");
+    f.at(stream_lead_ms * 1000);
+    f.at(300000);
+    f.command("HEARTBEAT");
+    f.at(1299999);
+    CHECK(f.motor.running == 1);
+    f.at(1300000);
+    CHECK(!f.motor.energized && f.controller.last_stop == Stop::timeout);
+    CHECK(f.send("START 1") == Error::session);
+}
+
+void stream_usb() {
+    Fixture f;
+    f.command("BEGIN");
+    f.command("ADD 1 0 1 440000 200");
+    f.command("END 1 200");
+    f.command("START 1");
+    f.at(stream_lead_ms * 1000);
+    f.controller.disconnected();
+    CHECK(f.controller.last_stop == Stop::usb_lost && f.controller.stream_status().free == stream_capacity);
+    CHECK(f.motor.energized == 0);
+    f.command("PING");
+    f.command("HEARTBEAT");
+    f.at(400000);
+    CHECK(f.motor.starts.size() == 1);
+    CHECK(f.send("START 1") == Error::session);
+}
+
+void stream_compat() {
+    Fixture f;
+    f.command("CAPS");
+    f.command("BSTAT");
+    f.command("SYNC 262 330 100");
+    CHECK(f.send("BEGIN") == Error::busy);
+    f.command("STOP");
+    f.command("BEGIN");
+    CHECK(f.send("FREQ 1 440 100") == Error::busy);
+    CHECK(f.send("DIR 1 1") == Error::busy);
+    CHECK(f.send("ADD 1 0 1 440000 5001") == Error::range);
+    f.command("DIR 1 1");
+    f.command("NOTE 1 69 100");
+    f.at(settle_us);
+    CHECK(f.motor.running == 1 && f.motor.directions[0]);
+}
 }
 
 int main(int argc, char** argv) {
     const struct { std::string_view name; void (*test)(); } tests[] = {
         {"midi", midi}, {"pwm", pwm}, {"limits", limits}, {"parser", parser}, {"framing", framing},
         {"independent", independent}, {"sync", sync}, {"timing", timing}, {"stop", stop},
-        {"timeout", timeout}, {"disconnect", disconnect}, {"recovery", recovery}
+        {"timeout", timeout}, {"disconnect", disconnect}, {"recovery", recovery},
+        {"stream_buffer", stream_buffer}, {"stream_order", stream_order}, {"stream_sync", stream_sync},
+        {"stream_horizon", stream_horizon}, {"stream_stop", stream_stop}, {"stream_timeout", stream_timeout},
+        {"stream_usb", stream_usb}, {"stream_compat", stream_compat}
     };
     if (argc != 2) return 1;
     for (const auto& test : tests) {
