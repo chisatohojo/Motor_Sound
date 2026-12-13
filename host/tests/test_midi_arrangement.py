@@ -6,7 +6,7 @@ import pytest
 
 from motor_sound.arrangement import Assignment, Route, arrange
 from motor_sound.midi import read_midi
-from motor_sound.profiles import (apply_observations, fold, load_profiles, midi_hz,
+from motor_sound.profiles import (apply_observations, default_profiles, fold, load_profiles, midi_hz,
                                   read_observations, save_profiles, sweep_points)
 
 SAMPLES = Path("samples")
@@ -41,7 +41,7 @@ def test_type_zero_velocity_zero_and_overlap(tmp_path):
         (0, 250000, 20, 42), (125000, 375000, 80, 42)
     ]
     assert song.notes[-1].percussion and song.channels == (1, 10)
-    result = arrange(song, load_profiles())
+    result = arrange(song, default_profiles())
     assert result.counts.percussion == 1
     assert all(not tone.source.percussion for tone in result.tones)
     assert all(sum(t.start_us <= point < t.end_us for t in result.tones) <= 1
@@ -53,7 +53,7 @@ def test_type_zero_velocity_zero_and_overlap(tmp_path):
 ])
 def test_polyphony_modes(mode, expected):
     song = read_midi(SAMPLES / "07_polyphony.mid")
-    profiles = load_profiles()
+    profiles = default_profiles()
     options = Assignment(mode, solo=2)
     result = arrange(song, profiles, options)
     assert {t.motor: t.source.number for t in result.tones if t.start_us == 0} == expected
@@ -64,7 +64,7 @@ def test_polyphony_modes(mode, expected):
 
 def test_track_mute_and_auto_melodic_priority():
     song = read_midi(SAMPLES / "04_original.mid")
-    profiles = load_profiles()
+    profiles = default_profiles()
     auto = arrange(song, profiles)
     assert {t.source.track for t in auto.tones if t.motor == 1} == {2}
     assert {t.source.track for t in auto.tones if t.motor == 2} == {3}
@@ -77,12 +77,12 @@ def test_track_mute_and_auto_melodic_priority():
 
 def test_high_low_keeps_motor_two_as_low_when_motor_one_muted():
     song = read_midi(SAMPLES / "07_polyphony.mid")
-    result = arrange(song, load_profiles(), Assignment("HIGH / LOW", muted=frozenset({1})))
+    result = arrange(song, default_profiles(), Assignment("HIGH / LOW", muted=frozenset({1})))
     assert [(tone.motor, tone.source.number) for tone in result.tones] == [(2, 60), (2, 62)]
 
 
 def test_octave_settings_and_unplayable_profile():
-    first, second = load_profiles()[:2]
+    first, second = default_profiles()[:2]
     assert fold(first, 48) == (60, midi_hz(60))
     assert fold(first, 95) == (83, midi_hz(83))
     assert fold(replace(first, octave_shift=1), 69)[0] == 81
@@ -117,7 +117,7 @@ def test_invalid_supported_and_unsupported_midi(tmp_path):
 
 
 def test_profiles_and_observations(tmp_path):
-    first, second = load_profiles()[:2]
+    first, second = default_profiles()[:2]
     path = tmp_path / "sweep.csv"
     path.write_text("channel,requested_hz,rating\n1,262,正常発音\n1,294,正常発音\n"
                     "1,330,ガタつき\n1,349,未評価\n2,440,正常発音\n", encoding="utf-8")

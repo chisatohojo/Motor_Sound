@@ -1,8 +1,12 @@
 import argparse
+import csv
+import json
+import sys
 import tkinter as tk
 import tkinter.font as tkfont
-from bisect import bisect_left, bisect_right
+from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor
+from collections import deque
 from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
@@ -10,8 +14,11 @@ from queue import Empty, Queue
 from tkinter import filedialog, ttk
 
 from .arrangement import MODES, Assignment, Route, arrange
+from .analysis import Timeline, summarize
 from .diagnostics import EXPANSION_TEST_IDS, RATINGS, TEST_IDS
 from .midi import read_midi
+from .library import APP_VERSION, DATA, PORTABLE, SAMPLE_DIR, Library, SongSettings, atomic_write, song_info
+from .library_ui import LibraryPanel
 from .player import Frame, limited_end
 from .profiles import (PROFILE_PATH, ROLES, apply_observations, load_player_settings, load_profiles,
                        note_name, read_observations, save_profiles, sweep_points)
@@ -101,16 +108,18 @@ def style_window(root):
     style.configure("Shell.TFrame", background=BG)
     style.configure("TFrame", background=PANEL)
     style.configure("TLabel", background=PANEL, foreground=INK)
-    style.configure("Title.TLabel", background=BG, foreground=INK, font=("Segoe UI", 24, "bold"))
+    style.configure("Title.TLabel", background=BG, foreground=INK, font=("Segoe UI", 20, "bold"))
     style.configure("Mode.TLabel", background=BG, foreground=AQUA, font=("Segoe UI", 11, "bold"))
     style.configure("Error.TLabel", background=BG, foreground="#ffadad")
     style.configure("Muted.TLabel", foreground=MUTED)
-    style.configure("Song.TLabel", font=("Segoe UI", 17, "bold"))
+    style.configure("Song.TLabel", font=("Segoe UI", 15, "bold"))
     style.configure("Card.TLabelframe", background=PANEL, bordercolor=EDGE, padding=8)
     style.configure("Card.TLabelframe.Label", background=PANEL, foreground=INK, font=("Segoe UI", 11, "bold"))
     style.configure("TNotebook", background=BG, borderwidth=0)
-    style.configure("TNotebook.Tab", padding=(16, 7), background=BG)
+    style.configure("TNotebook.Tab", padding=(12, 5), background=BG)
     style.map("TNotebook.Tab", background=[("selected", PANEL)], foreground=[("selected", AQUA)])
+    style.configure("Treeview", background=BG, fieldbackground=BG, foreground=INK, rowheight=24)
+    style.map("Treeview", background=[("selected", "#245a64")], foreground=[("selected", INK)])
     style.configure("TButton", padding=(10, 5), background="#273649")
     style.map("TButton", background=[("active", EDGE)], foreground=[("disabled", "#8c9bae")])
     style.configure("Primary.TButton", background="#168273", foreground="white")
@@ -125,15 +134,24 @@ def style_window(root):
 class App:
     def __init__(self, root, *, preview=False, profile_path=PROFILE_PATH, worker=None):
         self.root, self.profile_path = root, profile_path
+        self.format_time = timecode
+        self.library = Library(profile_path.parent / "library.json")
+        self.library_scan = ThreadPoolExecutor(max_workers=1, thread_name_prefix="midi-library")
         self.worker = worker or Worker()
         self.analysis = ThreadPoolExecutor(max_workers=1, thread_name_prefix="midi-analysis")
         self.results = Queue()
         self.analysis_id = 0
         self.pending_analysis = False
+        self.pending_path = None
         self.ready = self.closing = False
         self.connected = False
         self.channel_count = 4 if preview else 2
         self.song = self.arrangement = None
+        self.song_key = None
+        self.queue_token = None
+        self.queue_paths = deque()
+        self.recency_key = None
+        self.comparison = None
         self.frame = Frame("idle", 0)
         self.timeline_lanes = {}
         self.last_draw = None
@@ -156,6 +174,10 @@ class App:
             with as_file(files("motor_sound").joinpath("default_profiles.json")) as defaults:
                 self.profiles = load_profiles(defaults)
             saved = {}
+        enabled = self.library.data.get("enabled", [1, 2, 3])
+        self.live_enabled = set(enabled)
+        self.preview_enabled = set(enabled)
+        self.profiles = tuple(replace(profile, enabled=profile.id in self.live_enabled) for profile in self.profiles)
         mode = saved.get("mode")
         self.mode = tk.StringVar(root, mode if mode in MODES else "AUTO")
         saved_order = saved.get("high_order", ())
@@ -188,17 +210,27 @@ class App:
                              if isinstance(route, dict) and type(route.get("motor")) is int}
         self.saved_mutes = saved.get("muted", ()) if isinstance(saved.get("muted", ()), list) else ()
         self.mutes.update({p.id: tk.BooleanVar(self.root, p.id in self.saved_mutes) for p in self.profiles})
+        self.song_use = {p.id: tk.BooleanVar(root, True) for p in self.profiles}
+        self.song_octave = tk.StringVar(root, "0")
+        self.track_priority = tk.StringVar(root)
+        self.song_memo = tk.StringVar(root)
+        self.analysis_summary = tk.StringVar(root, "MIDI を開いて分析します。")
+        self.zoom = tk.StringVar(root, "5秒")
+        self.roll_view = tk.StringVar(root, "割り当て")
+        self.roll_detail = tk.StringVar(root)
+        self.roll_visible = {p.id: tk.BooleanVar(root, True) for p in self.profiles}
+        self.original_roll = None
 
-        root.title("Motor_Sound Player")
-        root.geometry("1120x855")
-        root.minsize(1000, 800 if preview else 720)
+        root.title(f"Motor_Sound Player {APP_VERSION}")
+        root.geometry(f"{min(1180, root.winfo_screenwidth() - 55)}x{min(870, root.winfo_screenheight() - 90)}")
+        root.minsize(930, 620)
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.bind("<Escape>", lambda _: self.stop())
         style_window(root)
         shell = ttk.Frame(root, style="Shell.TFrame", padding=(18, 13))
         shell.pack(fill="both", expand=True)
         top = ttk.Frame(shell, style="Shell.TFrame")
-        top.pack(fill="x", pady=(0, 10))
+        top.pack(fill="x", pady=(0, 5))
         ttk.Label(top, text="Motor_Sound Player", style="Title.TLabel").pack(side="left")
         ttk.Button(top, text="STOP  ·  Esc", style="Stop.TButton", command=self.stop).pack(side="right")
         ttk.Checkbutton(top, text="プレビュー", variable=self.preview,
@@ -206,25 +238,50 @@ class App:
         ttk.Label(top, textvariable=self.banner, style="Mode.TLabel").pack(side="right", padx=10)
         self.tabs = ttk.Notebook(shell)
         self.tabs.pack(fill="both", expand=True)
-        self.home, self.motors, self.diagnostics = (ttk.Frame(self.tabs, padding=12) for _ in range(3))
+        self.home, self.library_tab, self.arrange_tab, motor_tab, self.diagnostics = (
+            ttk.Frame(self.tabs, padding=8) for _ in range(5))
         self.tabs.add(self.home, text="プレーヤー")
-        self.tabs.add(self.motors, text="モーター設定・スイープ")
-        self.tabs.add(self.diagnostics, text="診断")
+        self.tabs.add(self.library_tab, text="楽曲ライブラリ")
+        self.tabs.add(self.arrange_tab, text="編曲・トラック割り当て")
+        self.tabs.add(motor_tab, text="モーター設定・スイープ")
+        self.tabs.add(self.diagnostics, text="診断・ログ")
+        self.motors = self.scroll_page(motor_tab)
         ttk.Label(shell, textvariable=self.error, style="Error.TLabel").pack(fill="x", pady=(5, 0))
         self.build_home()
         self.build_settings()
+        self.build_analysis()
         self.build_diagnostics()
+        try:
+            self.new_song_defaults = self.collect_song_settings()
+        except ValueError:
+            self.new_song_defaults = SongSettings()
+        self.library_panel = LibraryPanel(self, self.library_tab)
         self.change_mode()
         if profile_error:
             self.show_error(profile_error)
+        if self.library.warning:
+            self.show_error(self.library.warning)
         self.root.after(25, self.process)
 
     def card(self, parent, title):
         return ttk.LabelFrame(parent, text=title, style="Card.TLabelframe")
 
+    def scroll_page(self, parent):
+        canvas = tk.Canvas(parent, background=PANEL, highlightthickness=0)
+        bar = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=bar.set)
+        bar.pack(side="right", fill="y")
+        canvas.pack(fill="both", expand=True)
+        page = ttk.Frame(canvas)
+        window = canvas.create_window(0, 0, anchor="nw", window=page)
+        canvas.bind("<Configure>", lambda event: canvas.itemconfigure(window, width=event.width))
+        page.bind("<Configure>", lambda _: canvas.configure(scrollregion=canvas.bbox("all")))
+        return page
+
     def build_home(self):
-        connect = self.card(self.home, "デバイス接続")
-        connect.pack(fill="x", pady=(0, 8))
+        connect = ttk.Frame(self.home, padding=(3, 2))
+        connect.pack(fill="x", pady=(0, 5))
+        ttk.Label(connect, text="USB").pack(side="left", padx=(0, 7))
         self.port = ttk.Combobox(connect, width=14)
         self.port.pack(side="left", padx=(0, 8))
         self.device_buttons = []
@@ -239,29 +296,31 @@ class App:
             self.device_buttons.append(button)
         ttk.Label(connect, textvariable=self.connection, style="Muted.TLabel").pack(side="right")
 
-        song = self.card(self.home, "楽曲")
-        song.pack(fill="x", pady=(0, 8))
+        song = ttk.Frame(self.home, padding=(3, 2))
+        song.pack(fill="x", pady=(0, 5))
         controls = ttk.Frame(song)
         controls.pack(fill="x")
-        ttk.Label(controls, textvariable=self.song_name, style="Song.TLabel").pack(side="left")
         self.sample = ttk.Combobox(controls, values=tuple(SAMPLES), state="readonly", width=26)
         self.sample.set("サンプルを選択")
         self.sample.pack(side="right", padx=(8, 0))
-        self.sample.bind("<<ComboboxSelected>>", lambda _: self.load(Path("samples") / SAMPLES[self.sample.get()]))
+        self.sample.bind("<<ComboboxSelected>>", lambda _: self.load(SAMPLE_DIR / SAMPLES[self.sample.get()]))
         ttk.Button(controls, text="MIDI を開く", command=self.choose_song).pack(side="right")
-        ttk.Label(song, textvariable=self.song_stats, style="Muted.TLabel").pack(anchor="w", pady=(5, 0))
+        ttk.Label(controls, textvariable=self.song_name, style="Song.TLabel").pack(side="left")
+        ttk.Label(song, textvariable=self.song_stats, style="Muted.TLabel").pack(anchor="w", pady=(2, 0))
 
-        transport = self.card(self.home, "再生操作")
-        transport.pack(fill="x", pady=(0, 8))
+        transport = ttk.Frame(self.home, padding=(3, 2))
+        transport.pack(fill="x", pady=(0, 5))
         bar = ttk.Frame(transport)
         bar.pack(fill="x")
         self.play_button = ttk.Button(bar, textvariable=self.play_label, style="Primary.TButton",
                                       command=self.play_or_pause, width=11)
         self.play_button.pack(side="left", padx=(0, 6))
         ttk.Button(bar, text="先頭へ", command=lambda: self.worker.submit("seek", 0)).pack(side="left")
+        ttk.Button(bar, text="前の曲", command=lambda: self.adjacent_song(-1)).pack(side="left", padx=3)
+        ttk.Button(bar, text="次の曲", command=lambda: self.adjacent_song(1)).pack(side="left")
         ttk.Label(bar, textvariable=self.now_text, font=("Consolas", 12)).pack(side="left", padx=(14, 0))
         ttk.Checkbutton(bar, text="ループ", variable=self.loop,
-                        command=lambda: self.worker.submit("loop", self.loop.get())).pack(side="right")
+                        command=self.set_loop).pack(side="right")
         ttk.Label(bar, textvariable=self.tempo_text, width=17).pack(side="right", padx=(8, 12))
         tempo = ttk.Scale(bar, from_=50, to=200, variable=self.speed, length=130,
                           command=lambda value: self.tempo_text.set(f"{float(value):.0f}%"))
@@ -270,13 +329,13 @@ class App:
         tempo.bind("<KeyRelease>", self.change_speed)
         ttk.Label(bar, text="テンポ").pack(side="right", padx=8)
         self.seek_bar = ttk.Scale(transport, from_=0, to=1, variable=self.seek)
-        self.seek_bar.pack(fill="x", pady=(9, 0))
+        self.seek_bar.pack(fill="x", pady=(5, 0))
         self.seek_bar.bind("<ButtonPress-1>", lambda _: setattr(self, "seek_drag", True))
         self.seek_bar.bind("<ButtonRelease-1>", self.change_seek)
         self.seek_bar.bind("<KeyRelease>", self.change_seek)
 
         self.motor_strip = ttk.Frame(self.home)
-        self.motor_strip.pack(fill="x", pady=(0, 8))
+        self.motor_strip.pack(fill="x", pady=(0, 5))
         ttk.Label(self.motor_strip, textvariable=self.motor_count_text, style="Muted.TLabel").pack(anchor="w")
         self.motor_grid = ttk.Frame(self.motor_strip)
         self.motor_grid.pack(fill="x")
@@ -289,10 +348,23 @@ class App:
         self.lower.columnconfigure(1, weight=2, uniform="dashboard")
         self.compact = None
         self.graph = self.card(self.lower, "ピアノロール · 補正後の音符")
+        roll_tools = ttk.Frame(self.graph)
+        roll_tools.pack(fill="x", pady=(0, 3))
+        for variable, values in ((self.zoom, ("2秒", "5秒", "15秒", "全曲")),
+                                 (self.roll_view, ("割り当て", "元音符と比較", "削減・スキップ"))):
+            combo = ttk.Combobox(roll_tools, textvariable=variable, values=values, state="readonly", width=13)
+            combo.pack(side="left", padx=(0, 4))
+            combo.bind("<<ComboboxSelected>>", lambda _: self.draw(force=True))
+        for i, (motor, flag) in enumerate(self.roll_visible.items()):
+            tag = tk.Checkbutton(roll_tools, text=f"M{motor}", variable=flag, command=lambda: self.draw(force=True),
+                                 bg=PANEL, fg=COLORS[i % len(COLORS)], selectcolor=BG,
+                                 activebackground=PANEL, activeforeground=INK, highlightthickness=0, padx=0)
+            tag.pack(side="left")
         self.roll = tk.Canvas(self.graph, height=108, bg=BG, highlightthickness=0)
         self.roll.pack(fill="both", expand=True)
         self.roll.bind("<Configure>", lambda _: self.draw(force=True))
         self.pulse_label = ttk.Label(self.graph, textvariable=self.pulse_limits, style="Muted.TLabel")
+        ttk.Label(self.graph, textvariable=self.roll_detail, style="Muted.TLabel").pack(fill="x")
         self.log_panel = self.card(self.lower, "ログ")
         self.log_export = ttk.Button(self.log_panel, text="エクスポート", command=self.export_logs)
         self.log_box = text_area(self.log_panel, 2)
@@ -308,10 +380,8 @@ class App:
         self.log_export.pack_forget()
         self.log_box.pack_forget()
         if compact:
-            self.graph.grid(row=0, column=0, columnspan=1, sticky="nsew", padx=(0, 8), pady=0)
-            self.log_panel.grid(row=0, column=1, columnspan=1, sticky="nsew")
-            self.log_export.pack(side="bottom", anchor="e", pady=(4, 0))
-            self.log_box.pack(fill="both", expand=True)
+            self.graph.grid(row=0, column=0, columnspan=2, sticky="nsew", padx=0, pady=0)
+            self.log_panel.grid_remove()
         else:
             self.graph.grid(row=0, column=0, columnspan=2, sticky="nsew", padx=0, pady=(0, 8))
             self.log_panel.grid(row=1, column=0, columnspan=2, sticky="ew")
@@ -336,7 +406,8 @@ class App:
                             command=lambda i=profile.id, v=enabled: self.toggle_motor(i, v.get())).pack(anchor="w")
             ttk.Checkbutton(toggles, text="ミュート", variable=self.mutes[profile.id],
                             command=self.rebuild_arrangement).pack(anchor="w")
-            ttk.Label(card, textvariable=var, justify="left").pack(side="left", anchor="w")
+            ttk.Label(card, textvariable=var, justify="left",
+                      style="TLabel" if profile.enabled else "Muted.TLabel").pack(side="left", anchor="w")
             self.motor_cards[profile.id] = var
         self.layout_motor_cards()
 
@@ -352,8 +423,10 @@ class App:
 
     def toggle_motor(self, motor, value):
         self.profiles = tuple(replace(p, enabled=value) if p.id == motor else p for p in self.profiles)
+        self.persist_enabled()
         if self.profile().id == motor:
             self.enabled.set(value)
+        self.rebuild_motor_cards()
         self.rebuild_arrangement()
 
     def build_settings(self):
@@ -385,9 +458,11 @@ class App:
         ttk.Label(edit, textvariable=self.measured, style="Muted.TLabel").grid(row=9, columnspan=4, sticky="w", pady=5)
         ttk.Button(edit, text="設定を適用して保存", style="Primary.TButton",
                    command=self.apply_settings).grid(row=10, columnspan=4, sticky="w", pady=(5, 0))
+        ttk.Button(edit, text="旧設定を取り込む", command=self.import_profiles).grid(row=11, columnspan=4, sticky="w", pady=4)
 
-        routing = self.card(self.motors, "割り当て")
-        routing.grid(row=1, column=0, sticky="nsew", padx=(0, 9))
+        self.arrangement_page = self.scroll_page(self.arrange_tab)
+        routing = self.card(self.arrangement_page, "割り当て")
+        routing.pack(fill="x", pady=(0, 6))
         ttk.Label(routing, text="モード").grid(row=0, column=0, sticky="w")
         mode_select = ttk.Combobox(routing, textvariable=self.mode, values=MODES, state="readonly", width=14)
         mode_select.grid(row=0, column=1, sticky="w", padx=8)
@@ -416,6 +491,21 @@ class App:
         order_entry = ttk.Entry(routing, textvariable=self.high_order, width=12)
         order_entry.grid(row=len(self.profiles) + 2, column=2, columnspan=2, sticky="w")
         order_entry.bind("<Return>", lambda _: self.rebuild_arrangement())
+        track_count = len(self.profiles)
+        ttk.Label(routing, text="曲で使用").grid(row=0, column=4, padx=10)
+        for i, profile in enumerate(self.profiles, 1):
+            ttk.Checkbutton(routing, text=f"M{profile.id}", variable=self.song_use[profile.id],
+                            command=self.rebuild_arrangement).grid(row=i, column=4, padx=10, sticky="w")
+        for row, title, var in ((1, "曲のオクターブ", self.song_octave),
+                                (2, "優先トラック順", self.track_priority),
+                                (3, "曲のメモ", self.song_memo)):
+            ttk.Label(routing, text=title).grid(row=row, column=5, padx=4, sticky="w")
+            entry = ttk.Entry(routing, textvariable=var, width=20)
+            entry.grid(row=row, column=6, sticky="ew")
+            if row != 3:
+                entry.bind("<Return>", lambda _: self.rebuild_arrangement())
+        ttk.Button(routing, text="編曲を適用して保存", command=self.save_song_settings,
+                   style="Primary.TButton").grid(row=track_count, column=5, columnspan=2, sticky="w")
 
         scan = self.card(self.motors, "発音試聴・周波数スイープ")
         scan.grid(row=0, column=1, rowspan=2, sticky="nsew")
@@ -458,6 +548,54 @@ class App:
             row=9, column=2, columnspan=2, sticky="e")
         self.load_profile_editor()
 
+    def build_analysis(self):
+        section = self.card(self.arrangement_page, "演奏適合性")
+        section.pack(fill="x", pady=(0, 6))
+        ttk.Label(section, textvariable=self.analysis_summary, justify="left", wraplength=830).pack(anchor="w")
+        commands = ttk.Frame(section)
+        commands.pack(fill="x", pady=(4, 0))
+        ttk.Button(commands, text="仮想1〜4台を比較", command=lambda: self.rebuild_arrangement(compare=True)).pack(side="left")
+        ttk.Button(commands, text="分析 CSV を保存", command=self.export_analysis).pack(side="left", padx=6)
+        matrix = ttk.Frame(self.arrangement_page)
+        matrix.pack(fill="both", expand=True)
+        columns = ("番号", "トラック", "MIDI ch", "楽器", "音域", "音符", "平均", "モーター", "採用", "削減", "対象外")
+        self.track_table = ttk.Treeview(matrix, columns=columns, show="headings", height=7)
+        for name, width in zip(columns, (45, 130, 63, 160, 75, 55, 55, 76, 55, 55, 65)):
+            self.track_table.heading(name, text=name)
+            self.track_table.column(name, width=width, minwidth=40)
+        ybar = ttk.Scrollbar(matrix, orient="vertical", command=self.track_table.yview)
+        xbar = ttk.Scrollbar(matrix, orient="horizontal", command=self.track_table.xview)
+        self.track_table.configure(yscrollcommand=ybar.set, xscrollcommand=xbar.set)
+        xbar.pack(side="bottom", fill="x")
+        ybar.pack(side="right", fill="y")
+        self.track_table.pack(fill="both", expand=True)
+
+    def export_analysis(self):
+        if self.comparison is None:
+            self.show_error("MIDI を読み込んで分析してください。")
+            return
+        path = filedialog.asksaveasfilename(defaultextension=".csv", initialfile="arrangement.csv")
+        if path:
+            try:
+                window, peak, usage, rows, comparisons = self.comparison
+                with Path(path).open("w", newline="", encoding="utf-8-sig") as stream:
+                    writer = csv.writer(stream)
+                    writer.writerow(self.track_table["columns"])
+                    writer.writerows(rows)
+                    writer.writerow(())
+                    writer.writerow(("元音符", "採用", "補正", "削減", "音域外", "打楽器",
+                                     "長音上限（区間）", "最大同時音", "演奏時間 ms"))
+                    counts = self.arrangement.counts
+                    writer.writerow((counts.original, counts.adopted, counts.folded, counts.polyphony,
+                                     counts.out_of_range, counts.percussion, window.truncated, peak, window.total_ms))
+                    writer.writerow(("モーター", "発音時間 ms"))
+                    writer.writerows(sorted(usage.items()))
+                    if comparisons:
+                        writer.writerow(("仮想台数", "採用", "最大同時音"))
+                        writer.writerows(comparisons)
+            except OSError as exc:
+                self.show_error(str(exc))
+
     def build_diagnostics(self):
         card = self.card(self.diagnostics, "Phase 1 回帰試験 · 個別実行")
         card.pack(fill="x")
@@ -473,6 +611,9 @@ class App:
         ttk.Button(card, text="停止", style="Stop.TButton", command=self.stop).grid(row=1, column=1, sticky="e")
         self.diagnostic_box = text_area(self.diagnostics, 16)
         self.diagnostic_box.pack(fill="both", expand=True, pady=10)
+        ttk.Label(self.diagnostics, text="接続・演奏ログ", style="Muted.TLabel").pack(anchor="w")
+        self.event_log_box = text_area(self.diagnostics, 4)
+        self.event_log_box.pack(fill="x", pady=(2, 8))
         footer = ttk.Frame(self.diagnostics)
         footer.pack(fill="x")
         self.test_rating = ttk.Combobox(footer, values=("未評価", "PASS", "FAIL"), state="readonly", width=8)
@@ -481,12 +622,14 @@ class App:
         self.test_notes = ttk.Entry(footer, width=45)
         self.test_notes.pack(side="left", padx=8)
         ttk.Button(footer, text="観察結果を記録", command=self.persist_diagnostic).pack(side="left")
+        ttk.Button(footer, text="通信ログをエクスポート", command=self.export_logs).pack(side="right")
         self.describe_test()
 
     def append_log(self, line):
         item = f"{datetime.now().strftime('%H:%M:%S')}  {line}"
         self.logs.append(item)
         append_text(self.log_box, item)
+        append_text(self.event_log_box, item)
 
     def show_error(self, line):
         self.error.set(line)
@@ -505,15 +648,20 @@ class App:
             self.show_error("COM ポートを一覧から選ぶか、COM 番号を入力してください。")
             return
         self.error.set("")
+        self.stop()
         self.connection.set("識別中…")
         self.worker.submit("connect", port)
 
     def change_mode(self):
         preview = self.preview.get()
+        enabled = self.preview_enabled if preview else self.live_enabled
+        self.profiles = tuple(replace(p, enabled=p.id in enabled) for p in self.profiles)
+        self.load_profile_editor()
         self.error.set("")
         self.banner.set("プレビュー · 実機出力なし" if preview else "実機モード · USB CDC")
         self.connection.set("シリアル無効" if preview else "未接続")
         self.connected = False
+        self.cancel_playlist()
         self.finish_sweep("モード変更により停止")
         self.worker.submit("mode", preview)
         if not preview:
@@ -524,11 +672,12 @@ class App:
         channels = 4 if preview else 2
         if channels != self.channel_count:
             self.set_channel_count(channels)
+        else:
+            self.rebuild_motor_cards()
         self.refresh_controls()
 
     def set_channel_count(self, channels):
         self.channel_count = channels
-        self.root.minsize(1000, 800 if channels > 2 else 720)
         self.rebuild_motor_cards()
         self.reflow()
         self.rebuild_arrangement()
@@ -537,20 +686,52 @@ class App:
         return tuple(profile for profile in self.profiles if profile.id <= self.channel_count)
 
     def options(self):
+        settings = self.collect_song_settings()
+        return Assignment(settings.mode, tuple(Route(*route) for route in settings.routes), settings.solo,
+                          frozenset(settings.muted), settings.high_order, settings.octave, settings.priority)
+
+    def collect_song_settings(self):
         routes = []
         for motor, (track, channel) in self.route_fields.items():
-            if self.mode.get() != "TRACK":
-                continue
             number = int(track.get()) if track.get().strip() else None
             midi_channel = int(channel.get()) if channel.get().strip() else None
             if (number is not None and number < 1) or (midi_channel is not None and not 1 <= midi_channel <= 16):
                 raise ValueError("トラックは1以上、MIDI チャンネルは1–16です。")
-            routes.append(Route(motor, number, midi_channel))
+            routes.append((motor, number, midi_channel))
         order = tuple(int(item.strip()) for item in self.high_order.get().split(",") if item.strip())
-        if len(set(order)) != len(order) or any(item not in range(1, 5) for item in order):
-            raise ValueError("高→低の順序には重複しない CH 1〜4 を指定してください。")
-        return Assignment(self.mode.get(), tuple(routes), int(self.solo.get()),
-                          frozenset(motor for motor, value in self.mutes.items() if value.get()), order)
+        priority = tuple(int(item.strip()) for item in self.track_priority.get().split(",") if item.strip())
+        return SongSettings.from_json(dict(mode=self.mode.get(), routes=routes, solo=int(self.solo.get()),
+            muted=[i for i, flag in self.mutes.items() if flag.get()], high_order=order,
+            rate=round(self.speed.get()), octave=int(self.song_octave.get()), priority=priority,
+            motors=[i for i, flag in self.song_use.items() if flag.get()], memo=self.song_memo.get()))
+
+    def restore_song_settings(self, settings):
+        self.mode.set(settings.mode)
+        self.solo.set(str(settings.solo))
+        self.high_order.set(",".join(map(str, settings.high_order)))
+        self.speed.set(settings.rate)
+        self.song_octave.set(str(settings.octave))
+        self.track_priority.set(",".join(map(str, settings.priority)))
+        self.song_memo.set(settings.memo)
+        routes = {motor: (track, channel) for motor, track, channel in settings.routes}
+        for i, (track, channel) in self.route_fields.items():
+            number, midi_channel = routes.get(i, (None, None))
+            track.set(number or "")
+            channel.set(midi_channel or "")
+            self.song_use[i].set(i in settings.motors)
+            self.mutes[i].set(i in settings.muted)
+
+    def save_song_settings(self):
+        if self.song_key is None:
+            self.show_error("保存する曲を開いてください。")
+            return
+        try:
+            settings = self.collect_song_settings()
+            self.library.songs[self.song_key]["settings"] = asdict(settings)
+            self.library.save()
+            self.rebuild_arrangement()
+        except (ValueError, OSError) as exc:
+            self.show_error(str(exc))
 
     def choose_song(self):
         path = filedialog.askopenfilename(filetypes=[("MIDI", "*.mid *.midi"), ("すべて", "*.*")])
@@ -558,40 +739,76 @@ class App:
             self.load(Path(path))
 
     def load(self, path: Path):
+        self.cancel_playlist()
         self.request_analysis(path)
 
-    def rebuild_arrangement(self):
-        if self.song:
-            self.request_analysis(None)
+    def rebuild_arrangement(self, compare=False):
+        if self.song or self.pending_path is not None:
+            self.cancel_playlist()
+            self.request_analysis(self.pending_path, compare=compare, restore=False)
 
-    def request_analysis(self, path):
-        self.stop()
+    def request_analysis(self, path, *, autoplay=None, compare=False, restore=True):
+        self.worker.submit("stop")
+        self.finish_sweep("曲の編曲により停止")
+        self.recency_key = None
+        self.analysis_id += 1
         self.error.set("")
         try:
+            key = self.library.find(path) if path else self.song_key
+            if path and restore:
+                self.restore_song_settings(self.library.settings(key) if key else self.new_song_defaults)
+            settings = self.collect_song_settings()
             options = self.options()
-        except ValueError as exc:
+        except (ValueError, TypeError, OSError) as exc:
+            self.pending_analysis = False
+            self.pending_path = None
+            self.ready = False
+            self.cancel_playlist()
+            self.refresh_controls()
             self.show_error(str(exc))
             return
-        self.analysis_id += 1
         token = self.analysis_id
-        known_song, profiles = self.song, self.active_profiles()
+        known_song, profiles, candidates = self.song, self.active_profiles(), self.profiles
         self.pending_analysis = True
+        self.pending_path = path
         self.refresh_controls()
         self.song_stats.set("MIDI を解析中…")
 
         def analyze():
             try:
                 song = read_midi(path) if path else known_song
-                arrangement = arrange(song, profiles, options)
-                self.results.put((token, (song, arrangement, profiles), None))
+                used = tuple(replace(p, enabled=p.enabled and p.id in settings.motors) for p in profiles)
+                arrangement = arrange(song, used, options)
+                window, peak, usage, rows = summarize(song, arrangement, settings.rate)
+                comparison = []
+                if compare:
+                    for count in range(1, 5):
+                        virtual = tuple(replace(p, enabled=p.id <= count) for p in candidates)
+                        result = arrange(song, virtual, options)
+                        _, virtual_peak, _, _ = summarize(song, result, settings.rate)
+                        comparison.append((count, result.counts.adopted, virtual_peak))
+                lanes = {p.id: Timeline([tone for tone in arrangement.tones if tone.motor == p.id],
+                                        lambda tone: tone.end_us) for p in used}
+                dropped = [n for n in song.notes if arrangement.outcomes.get(n.id) not in ("adopted", "folded")]
+                original = (Timeline(song.notes, lambda n: n.end_us), Timeline(dropped, lambda n: n.end_us))
+                self.results.put((token, (path, song, song_info(song) if path else None, arrangement, used, settings.rate, lanes,
+                                          original, (window, peak, usage, rows, comparison), autoplay), None))
             except (OSError, ValueError, TypeError) as exc:
                 self.results.put((token, None, str(exc)))
 
         self.analysis.submit(analyze)
 
-    def ready_song(self, song, arrangement, profiles):
+    def ready_song(self, path, song, info, arrangement, profiles, rate, lanes, original, report, autoplay):
         self.song, self.arrangement = song, arrangement
-        self.song_name.set(song.name)
+        self.tempo_positions = tuple(tempo.start_us for tempo in song.tempos)
+        self.roll_detail.set("")
+        if path:
+            resolved = path.resolve()
+            title = song.tracks[0] if song.tracks else ""
+            self.song_key = self.library.register(resolved, title if title not in ("", "Tempo", "Track 1")
+                                                  else resolved.stem, info)
+            self.library_panel.save()
+        self.song_name.set(song.name if len(song.name) <= 48 else song.name[:45] + "…")
         stats = arrangement.counts
         bpm = 60_000_000 / song.tempos[0].us_per_beat
         details = f"{timecode(song.duration_us)}  |  {len(song.tracks)} トラック  ·  {len(song.channels)} ch  |  {bpm:.1f} BPM"
@@ -604,27 +821,87 @@ class App:
             counts += f"  ·  対応なし音符 {song.unpaired}"
         self.song_stats.set(details + "\n" + counts)
         self.seek_bar.configure(to=max(0.001, song.duration_us / 1e6))
-        self.timeline_lanes = {}
-        for profile in profiles:
-            tones = [tone for tone in arrangement.tones if tone.motor == profile.id]
-            self.timeline_lanes[profile.id] = (tones, [tone.end_us for tone in tones])
+        self.timeline_lanes, self.original_roll, self.comparison = lanes, original, report
+        window, peak, usage, rows, comparison = report
+        percent = lambda n: f"{100 * n / max(1, stats.original):.1f}%"
+        motor_use = " · ".join(f"M{p.id} {100 * usage.get(p.id, 0) / window.total_ms:.1f}%" for p in profiles)
+        self.analysis_summary.set(
+            f"{counts}\n採用率 {percent(stats.adopted)} · 削減率 {percent(stats.polyphony)}（分母は元音符数）"
+            f"\n長音打ち切り {window.truncated}区間 · 最大 {peak}音 · 演奏 {timecode(window.total_ms * 1000)}"
+            f"\n発音時間率  {motor_use}" + ("\n仮想比較  " + " · ".join(
+                f"{n}台 {adopted}音採用 / 最大{voices}声" for n, adopted, voices in comparison) if comparison else ""))
+        self.track_table.delete(*self.track_table.get_children())
+        for row in rows:
+            self.track_table.insert("", "end", values=row)
         self.ready = bool(arrangement.tones)
-        self.worker.submit("load", arrangement, song.duration_us, profiles)
+        self.worker.submit("load", arrangement, song.duration_us, profiles, rate)
         self.frame = Frame("idle", 0)
         self.draw(force=True)
         self.refresh_controls()
         if not self.ready:
+            self.cancel_playlist()
             self.show_error("現在のモーター設定で再生できる音符がありません。")
+        elif autoplay is not None and self.queue_token is autoplay and (self.preview.get() or self.connected):
+            self.submit_play(autoplay)
 
     def play_or_pause(self):
         self.error.set("")
-        self.worker.submit("pause" if self.frame.state in ("playing", "buffering") else "play")
+        if self.frame.state in ("playing", "buffering"):
+            self.worker.submit("pause")
+        elif self.ready and not self.pending_analysis and not self.diagnostic_running:
+            self.submit_play(self.queue_token)
+
+    def submit_play(self, token):
+        self.recency_key = self.song_key
+        self.worker.submit("play", token)
+
+    def set_loop(self):
+        self.worker.submit("loop", self.loop.get() and self.queue_token is None)
+
+    def start_playlist(self, keys):
+        if not keys or self.diagnostic_running or not (self.preview.get() or self.connected):
+            self.show_error("曲を登録し、プレビューか実機接続を選んでください。")
+            return
+        self.stop()
+        self.queue_token = object()
+        self.queue_paths = deque(keys)
+        self.set_loop()
+        self.tabs.select(self.home)
+        self.advance_playlist(self.queue_token)
+
+    def advance_playlist(self, token):
+        if token is not self.queue_token:
+            return
+        if not self.queue_paths:
+            self.cancel_playlist()
+            self.append_log("プレイリスト終了")
+            return
+        key = self.queue_paths.popleft()
+        if key not in self.library.songs or not self.library.path_for(key).is_file():
+            self.cancel_playlist()
+            self.show_error("プレイリストの曲が見つかりません。ライブラリで所在を再指定してください。")
+            return
+        self.request_analysis(self.library.path_for(key), autoplay=token)
+
+    def cancel_playlist(self):
+        if self.queue_token is not None:
+            self.queue_token = None
+            self.queue_paths.clear()
+            self.set_loop()
+
+    def adjacent_song(self, step):
+        keys = list(self.library_panel.table.get_children())
+        if self.song_key in keys and (index := keys.index(self.song_key) + step) in range(len(keys)):
+            self.load(self.library.path_for(keys[index]))
 
     def stop(self):
+        self.cancel_playlist()
+        self.recency_key = None
         self.worker.submit("stop")
         self.finish_sweep("ユーザーによる停止")
 
     def disconnect(self):
+        self.cancel_playlist()
         self.worker.submit("disconnect")
         self.finish_sweep("切断により停止")
 
@@ -675,17 +952,47 @@ class App:
                                            int(channel.get()) if channel.get() else None)))
             except ValueError:
                 raise ValueError("トラックと MIDI チャンネルは整数または空欄です。") from None
-        save_profiles(profiles, self.profile_path,
+        save_profiles(tuple(replace(p, enabled=p.id in self.live_enabled) for p in profiles)
+                      if self.preview.get() else profiles, self.profile_path,
                       settings={"mode": options.mode, "solo": options.solo, "routes": routes,
                                 "muted": sorted(options.muted), "high_order": list(options.high_order)})
         self.profiles = profiles
+        self.persist_enabled()
         self.load_profile_editor()
         self.rebuild_motor_cards()
         self.rebuild_arrangement()
         self.append_log("モータープロファイルと割り当てを保存")
 
+    def persist_enabled(self):
+        enabled = {p.id for p in self.profiles if p.enabled}
+        if self.preview.get():
+            self.preview_enabled = enabled
+        else:
+            self.live_enabled = enabled
+            self.library.data["enabled"] = sorted(enabled)
+            try:
+                self.library.save()
+            except OSError as exc:
+                self.show_error(str(exc))
+
     def replace_profile(self, profile):
         self.save_settings(tuple(profile if item.id == profile.id else item for item in self.profiles))
+
+    def import_profiles(self):
+        source = filedialog.askopenfilename(filetypes=[("Motor_Sound JSON", "*.json")])
+        if source:
+            try:
+                source = Path(source)
+                if not source.is_file():
+                    raise ValueError("設定ファイルが見つかりません。")
+                imported = load_profiles(source)
+                if self.profile_path.is_file():
+                    backup = self.profile_path.with_name(self.profile_path.name + f".before-import-{stamp()}")
+                    atomic_write(backup, self.profile_path.read_bytes())
+                enabled = {p.id for p in self.profiles if p.enabled}
+                self.save_settings(tuple(replace(p, enabled=p.id in enabled) for p in imported if p.id <= 4))
+            except (OSError, ValueError, TypeError) as exc:
+                self.show_error(str(exc))
 
     def apply_settings(self):
         try:
@@ -712,6 +1019,8 @@ class App:
             if p.id > self.channel_count or not p.min_ms <= ms <= p.max_ms or rest < 0:
                 raise ValueError("接続機器のモーターと、プロファイル内の発音時間を指定してください。")
             self.error.set("")
+            self.cancel_playlist()
+            self.append_log(f"M{p.id} · {p.name} · {'単音試聴' if single else 'スイープ'} · {ms} ms")
             if single:
                 self.worker.submit("audition", p, p.preview_hz(float(val["single"])), ms)
             else:
@@ -719,7 +1028,7 @@ class App:
                 points = sweep_points(float(val["start"]), float(val["end"]), step)
                 for point in points:
                     p.preview_hz(point)
-                output = Path("artifacts") / f"sweep_m{p.id}_{stamp()}.csv"
+                output = (DATA / "exports" if PORTABLE else Path("artifacts")) / f"sweep_m{p.id}_{stamp()}.csv"
                 if not self.worker.submit("sweep", output, p, points, ms, rest, self.rated.get()):
                     return
                 self.sweep_output = output
@@ -736,6 +1045,8 @@ class App:
             self.show_error("このモーターには4ch 対応機器が必要です。")
             return
         if self.connected and not self.preview.get() and not self.diagnostic_running:
+            self.cancel_playlist()
+            self.append_log(f"M{profile.id} · {profile.name} · 音階試聴")
             if self.worker.submit("scale", profile):
                 self.diagnostic_running = True
                 self.refresh_controls()
@@ -789,10 +1100,11 @@ class App:
                 self.show_error("T13〜T16 には4ch 対応機器が必要です。")
                 return
             self.error.set("")
+            self.cancel_playlist()
             self.test_active = self.test.get()
             self.diagnostic_running = True
             self.refresh_controls()
-            append_text(self.diagnostic_box, f"{self.test_active} を開始")
+            append_text(self.diagnostic_box, f"{self.test_active} を開始 · {self.test_description.get()}")
             profile = None if self.test_active in TEST_IDS else next(
                 p for p in self.profiles if p.id == (3 if self.test_active in ("T13", "T15") else 4))
             self.worker.submit("diagnostic", self.test_active, profile)
@@ -807,6 +1119,11 @@ class App:
 
     def display_frame(self, frame):
         self.frame = frame
+        if frame.state == "playing" and self.recency_key is not None:
+            key, self.recency_key = self.recency_key, None
+            if key in self.library.songs:
+                self.library.mark_played(key)
+                self.library_panel.save()
         duration = self.song.duration_us if self.song else 0
         label = {"playing": "一時停止", "buffering": "一時停止", "paused": "再開"}.get(frame.state, "再生")
         self.play_label.set(label)
@@ -820,12 +1137,11 @@ class App:
         elif self.pulse_label.winfo_manager():
             self.pulse_label.pack_forget()
         if self.song:
-            times = [tempo.start_us for tempo in self.song.tempos]
-            tempo = self.song.tempos[max(0, bisect_right(times, frame.position_us) - 1)]
+            tempo = self.song.tempos[max(0, bisect_right(self.tempo_positions, frame.position_us) - 1)]
             bpm = 60_000_000 / tempo.us_per_beat * self.speed.get() / 100
             self.tempo_text.set(f"{self.speed.get():.0f}% · {bpm:.0f} BPM")
         active = {event.tone.motor: event for event in frame.events}
-        usable = sum(p.enabled and not self.mutes[p.id].get()
+        usable = sum(p.enabled and self.song_use[p.id].get() and not self.mutes[p.id].get()
                      and (self.mode.get() != "SOLO" or str(p.id) == self.solo.get())
                      for p in self.active_profiles())
         self.motor_count_text.set(f"楽曲に使用可能 {usable}/{self.channel_count} ch")
@@ -845,10 +1161,10 @@ class App:
                 if tone.note != tone.source.number:
                     status += f"（{note_name(tone.source.number)} から補正）"
                 title = self.song.tracks[tone.source.track - 1] if self.song else ""
-                track = f"T{tone.source.track} {title[:24]} / MIDI ch {tone.source.channel}"
+                track = f"T{tone.source.track} {title[:15]} · ch{tone.source.channel}"
                 actual = (f"{measured.actual_hz:.3f} Hz" if measured and measured.state == "playing"
                           and abs(measured.requested_hz - event.millihz / 1000) < 0.001 else "—")
-                details = f"STEP {event.millihz / 1000:.3f} Hz  ·  PWM 設定 {actual}"
+                details = f"STEP {event.millihz / 1000:.2f} / PWM {actual}"
             self.motor_cards[profile.id].set(f"{status}\n{self.mode.get()} · {track}\n{details}")
         self.draw()
 
@@ -856,7 +1172,8 @@ class App:
         width, height = self.roll.winfo_width(), self.roll.winfo_height()
         position = self.frame.position_us
         rate = round(self.speed.get())
-        key = (position // 80000, width, height, rate)
+        view, zoom = self.roll_view.get(), self.zoom.get()
+        key = (position // 80000, width, height, rate, view, zoom)
         if not force and self.last_draw == key:
             return
         self.last_draw = key
@@ -867,36 +1184,54 @@ class App:
             self.roll.create_text(16, height / 2, text="MIDI を開くと演奏イベントが表示されます。",
                                   anchor="w", fill=MUTED)
             return
-        left, right = 103, width - 9
-        start = max(0, position - 1_300_000)
-        end = start + max(3_000_000, min(5_000_000, round((right - left) / 160 * 1_000_000)))
+        left, right = 80, width - 9
+        duration = self.song.duration_us if self.song else 0
+        span = max(1, duration) if zoom == "全曲" else int(zoom[:-1]) * 1_000_000
+        start = min(max(0, position - span // 4), max(0, duration - span))
+        end = start + span
         x = lambda at: left + (at - start) / (end - start) * (right - left)
-        for tick in range(round(start / 1_000_000) * 1_000_000, end, 1_000_000):
+        interval = max(250_000, ((span // max(2, (right - left) // 80) + 249_999) // 250_000) * 250_000)
+        for tick in range(start // interval * interval, end, interval):
             if tick < start:
                 continue
             self.roll.create_line(x(tick), 15, x(tick), height, fill=EDGE)
             self.roll.create_text(x(tick) + 3, 9, anchor="w", text=timecode(tick), fill=MUTED)
-        lane_height = (height - 17) / len(self.timeline_lanes)
-        for i, (motor, (tones, ends)) in enumerate(self.timeline_lanes.items()):
-            color = COLORS[i % len(COLORS)]
+        lanes = [(motor, tones) for motor, tones in self.timeline_lanes.items() if self.roll_visible[motor].get()]
+        if view != "割り当て":
+            lanes.insert(0, (0, self.original_roll[1 if view == "削減・スキップ" else 0]))
+        if not lanes:
+            return
+        lane_height = (height - 17) / len(lanes)
+        for i, (motor, tones) in enumerate(lanes):
+            profile = next((p for p in self.profiles if p.id == motor), None)
+            color = COLORS[(motor - 1) % len(COLORS)] if profile and profile.enabled else MUTED
             top = 17 + i * lane_height
             self.roll.create_line(left, top, right, top, fill=EDGE)
             self.roll.create_text(10, top + lane_height / 2, anchor="w",
-                                  fill=color, text=f"CH {motor}")
-            index = bisect_left(ends, start)
-            for tone in tones[index:index + 160]:
-                if tone.start_us >= end:
-                    break
-                stop = limited_end(tone, rate)
-                if stop <= start or stop - tone.start_us < tone.min_ms * 10 * rate:
+                                  fill=color, text=f"M{motor}" if motor else "元 MIDI")
+            for tone in tones.visible(start, end):
+                stop = limited_end(tone, rate) if motor else tone.end_us
+                if stop <= start or (motor and stop - tone.start_us < tone.min_ms * 10 * rate):
                     continue
                 x1, x2 = x(max(start, tone.start_us)), x(min(end, stop))
-                pitch = min(1, max(0, (tone.note - 48) / 49))
-                y = top + 3 + (1 - pitch) * max(1, lane_height - 17)
-                self.roll.create_rectangle(x1, y, max(x1 + 1, x2), y + 11, fill=color, outline="")
-                if x2 - x1 > 30:
-                    self.roll.create_text(x1 + 3, y + 5, text=note_name(tone.note), anchor="w", fill=BG,
-                                          font=("Segoe UI", 8, "bold"))
+                note = tone.note if motor else tone.number
+                source = tone.source if motor else tone
+                outcome = self.arrangement.outcomes.get(source.id, "adopted")
+                folded = motor and note != source.number
+                pitch = min(1, max(0, (note - 48) / 49))
+                body = min(11, max(3, lane_height - 2))
+                y = top + 1 + (1 - pitch) * max(0, lane_height - body - 2)
+                fill = color if motor or outcome in ("adopted", "folded") else AMBER
+                rect = self.roll.create_rectangle(x1, y, max(x1 + 1, x2), y + body, fill=fill,
+                                                  outline=INK if folded else "")
+                detail = (f"{timecode(source.start_us)} · T{source.track} / ch {source.channel} · "
+                          f"{note_name(source.number)} → {note_name(note)} · "
+                          + {"adopted": "採用", "folded": "オクターブ補正", "reduced": "同時発音で削減",
+                             "range": "音域外", "filtered": "割り当て対象外", "percussion": "打楽器・発音対象外"}[outcome])
+                self.roll.tag_bind(rect, "<Button-1>", lambda _, message=detail: self.roll_detail.set(message))
+                if x2 - x1 > 30 and body >= 9:
+                    self.roll.create_text(x1 + 3, y + body / 2, text=note_name(note) + (" ↑↓" if folded else ""),
+                                          anchor="w", fill=BG, font=("Segoe UI", 8, "bold"))
         self.roll.create_line(x(position), 15, x(position), height, fill=INK, width=2)
 
     def process(self):
@@ -913,6 +1248,8 @@ class App:
                 break
             if kind == "frame":
                 self.display_frame(data)
+            elif kind == "song_finished":
+                self.advance_playlist(data)
             elif kind == "ports":
                 names = [name for name, _ in data]
                 self.port.configure(values=names)
@@ -929,10 +1266,14 @@ class App:
                         self.set_channel_count(channels)
                 else:
                     self.connection.set("シリアル無効" if self.preview.get() else "未接続")
+                    if not self.preview.get():
+                        self.cancel_playlist()
                 self.refresh_controls()
             elif kind == "log":
                 self.append_log(data)
             elif kind == "error":
+                self.cancel_playlist()
+                self.recency_key = None
                 self.error.set(data)
                 self.finish_sweep(f"スイープ異常 · {data}")
             elif kind == "diagnostic":
@@ -957,6 +1298,7 @@ class App:
                     self.sweep_feedback.set(f"評価入力待ち · CH {reading.channel} · {reading.requested_hz:g} Hz\n"
                                             f"PWM 設定 {reading.actual_hz:.3f} Hz")
                     self.rate_button.configure(state="normal")
+        self.library_panel.poll()
         while True:
             try:
                 token, result, error = self.results.get_nowait()
@@ -965,7 +1307,10 @@ class App:
             if token != self.analysis_id:
                 continue
             self.pending_analysis = False
+            self.pending_path = None
             if error:
+                self.ready = False
+                self.cancel_playlist()
                 self.song_stats.set("MIDI を読み込めませんでした。")
                 self.show_error(error)
             else:
@@ -978,6 +1323,7 @@ class App:
             self.closing = True
             self.worker.submit("close")
             self.analysis.shutdown(wait=False, cancel_futures=True)
+            self.library_scan.shutdown(wait=False, cancel_futures=True)
             self.root.withdraw()
 
 
@@ -985,13 +1331,74 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="motor_sound.gui")
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--midi", type=Path, help="起動時に MIDI を開く")
+    parser.add_argument("--smoke-report", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    if sys.platform == "win32":
+        import ctypes
+        try:
+            ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        except AttributeError:
+            pass
     root = tk.Tk()
-    app = App(root, preview=args.preview)
+    if args.smoke_report:
+        return portable_smoke(root, args.smoke_report)
+    app = App(root, preview=args.preview, profile_path=DATA / "motor_profiles.local.json")
     if args.midi:
         app.load(args.midi)
     root.mainloop()
     return 0
+
+
+def portable_smoke(root, report):
+    from time import monotonic
+    from serial.tools import list_ports
+    from .device import DeviceError
+
+    # This path probes OS port enumeration and exercises an injected connection failure.
+    def missing_port(*_):
+        raise DeviceError("模擬接続エラー")
+
+    worker = Worker(connector=missing_port)
+    app = App(root, preview=True, profile_path=DATA / "motor_profiles.local.json", worker=worker)
+    ports = len(list_ports.comports())
+    sample = SAMPLE_DIR / "09_quartet.mid"
+    app.load(sample)
+    deadline = monotonic() + 12
+    stage = 0
+    result = {}
+
+    def check():
+        nonlocal stage
+        if monotonic() > deadline:
+            result["error"] = f"smoke timed out at stage {stage}: {app.error.get()}"
+            atomic_write(report, json.dumps(result, ensure_ascii=False).encode())
+            app.close()
+            return
+        if stage == 0 and app.ready and app.song_key:
+            result["restored_memo"] = app.song_memo.get()
+            app.song_memo.set("日本語の保存確認")
+            app.save_song_settings()
+            stage = 1
+        elif stage == 1 and not app.pending_analysis and app.ready:
+            app.play_or_pause()
+            stage = 2
+        elif stage == 2 and app.frame.state == "playing" and app.frame.events:
+            result.update(version=APP_VERSION, preview=True, voices=len(app.frame.events), samples=len(list(SAMPLE_DIR.glob("*.mid"))),
+                          ports=ports, frozen=PORTABLE, python_dll=PORTABLE and (Path(sys._MEIPASS) / "python310.dll").is_file())
+            app.preview.set(False)
+            app.change_mode()
+            app.connect("MOCK")
+            stage = 3
+        elif stage == 3 and "模擬接続エラー" in app.error.get():
+            result["connection_error_shown"] = True
+            atomic_write(report, json.dumps(result, ensure_ascii=False).encode())
+            app.close()
+            return
+        root.after(45, check)
+
+    root.after(50, check)
+    root.mainloop()
+    return int("error" in result)
 
 
 if __name__ == "__main__":

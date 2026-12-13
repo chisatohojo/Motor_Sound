@@ -11,7 +11,7 @@ from motor_sound.arrangement import arrange
 from motor_sound.device import Device, NoCommunication, Rejected
 from motor_sound.midi import read_midi
 from motor_sound.player import Player, capabilities
-from motor_sound.profiles import load_profiles
+from motor_sound.profiles import default_profiles
 
 
 class NativeSerial:
@@ -95,7 +95,7 @@ def rig():
 
 
 def prepare(path, engine):
-    profiles = load_profiles()
+    profiles = default_profiles()
     song = read_midi(path)
     engine.load(arrange(song, profiles), song.duration_us, profiles)
     engine.play(False)
@@ -238,7 +238,7 @@ def test_each_sample_produces_playable_events(file):
     from motor_sound.player import Capability, Window
 
     song = read_midi(file)
-    arrangement = arrange(song, load_profiles())
+    arrangement = arrange(song, default_profiles())
     window = Window(arrangement, song.duration_us, 0, 100, Capability())
     assert window.events and arrangement.counts.adopted > 0
     assert all(50000 <= event.millihz <= 1000000 and 1 <= event.duration_ms <= 5000
@@ -248,7 +248,7 @@ def test_each_sample_produces_playable_events(file):
 
 def test_four_voice_stress_with_serial_delay():
     with native_rig(4) as (wire, device, engine):
-        profiles = tuple(replace(p, enabled=True) for p in load_profiles())
+        profiles = tuple(replace(p, enabled=True) for p in default_profiles())
         song = read_midi(Path("samples/12_four_channel_stress.mid"))
         arrangement = arrange(song, profiles)
         assert engine.caps.channels == 4 and engine.caps.capacity == 128

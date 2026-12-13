@@ -26,6 +26,7 @@ class Worker:
         self.closed = threading.Event()
         self.connector, self.ports = connector, ports
         self.player = Player(self.log)
+        self.play_token = None
         self.preview = False
         self.connected_port = None
         self._firmware_alerts = None
@@ -83,6 +84,7 @@ class Worker:
         self.emit("connection", (self.connected_port, device.version.firmware, self.player.caps.channels))
 
     def _disconnect(self):
+        self.play_token = None
         device = self.player.device
         try:
             if device:
@@ -165,12 +167,15 @@ class Worker:
             self.log("切断")
             self.emit("operation", None)
         elif job == "load":
+            self.play_token = None
             player.load(*args)
         elif job == "play":
             player.play(self.preview)
+            self.play_token = args[0] if args else None
         elif job == "pause":
             player.pause()
         elif job == "stop":
+            self.play_token = None
             try:
                 player.stop(emergency=True)
             finally:
@@ -183,6 +188,7 @@ class Worker:
         elif job == "loop":
             player.loop = args[0]
         elif job in OPERATIONS:
+            self.play_token = None
             device = self._device()
             player.halt(emergency=True)
             self.emit("operation", job)
@@ -239,6 +245,9 @@ class Worker:
                     if job is not None:
                         self._handle(job, args)
                     frame = self.player.update() if not self._cancel.is_set() else None
+                    if frame is not None and frame.state == "done" and self.play_token is not None:
+                        self.emit("song_finished", self.play_token)
+                        self.play_token = None
                     now = monotonic()
                     if frame is not None and now >= last_frame + 0.04:
                         self.emit("frame", frame)
@@ -259,6 +268,7 @@ class Worker:
                 except (InterruptedError, KeyboardInterrupt):
                     pass
                 except (DeviceError, OSError, ValueError) as exc:
+                    self.play_token = None
                     self.log(f"異常 · {exc}")
                     self.emit("error", str(exc))
                     device = self.player.device

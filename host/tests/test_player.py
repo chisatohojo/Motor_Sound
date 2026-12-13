@@ -7,7 +7,7 @@ from motor_sound.arrangement import arrange
 from motor_sound.device import DeviceError, NoCommunication, Rejected, Status
 from motor_sound.midi import read_midi
 from motor_sound.player import Capability, Player, Window, capabilities
-from motor_sound.profiles import load_profiles
+from motor_sound.profiles import default_profiles
 from motor_sound.worker import Worker
 
 
@@ -103,7 +103,7 @@ class BufferedDevice:
 
 def content(name="04_original"):
     song = read_midi(Path("samples") / f"{name}.mid")
-    profiles = load_profiles()
+    profiles = default_profiles()
     return arrange(song, profiles), song.duration_us, profiles
 
 

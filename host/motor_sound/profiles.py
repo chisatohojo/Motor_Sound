@@ -107,10 +107,14 @@ def source_shift(profile: MotorProfile, counts: dict[int, int]) -> int:
 
 
 def expanded_profiles(profiles: tuple[MotorProfile, ...]) -> tuple[MotorProfile, ...]:
-    defaults = _parse_profiles(files("motor_sound").joinpath("default_profiles.json").read_text(encoding="utf-8"))
+    defaults = default_profiles()
     result = {profile.id: profile for profile in defaults}
     result.update((profile.id, profile) for profile in profiles)
     return tuple(result[index] for index in sorted(result))
+
+
+def default_profiles() -> tuple[MotorProfile, ...]:
+    return _parse_profiles(files("motor_sound").joinpath("default_profiles.json").read_text(encoding="utf-8"))
 
 
 def _parse_profiles(content):

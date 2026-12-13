@@ -8,7 +8,7 @@ from motor_sound.analysis import Timeline, summarize
 from motor_sound.arrangement import Assignment, arrange
 from motor_sound.library import Library, SongSettings, inspect_song
 from motor_sound.midi import read_midi
-from motor_sound.profiles import load_profiles
+from motor_sound.profiles import default_profiles
 
 
 def test_unicode_registration_move_unregistration_and_preservation(tmp_path):
@@ -58,7 +58,7 @@ def test_corrupted_midi_is_rejected_and_backup_restores_library(tmp_path):
 def test_analysis_aggregates_unique_notes_and_caps_long_rendering():
     from dataclasses import replace
 
-    profiles = tuple(replace(p, enabled=p.id <= 3) for p in load_profiles())
+    profiles = tuple(replace(p, enabled=p.id <= 3) for p in default_profiles())
     song = read_midi(Path("samples/11_polyphony_overflow.mid"))
     arrangement = arrange(song, profiles, Assignment(octave=1, priority=(2,)))
     counts = arrangement.counts

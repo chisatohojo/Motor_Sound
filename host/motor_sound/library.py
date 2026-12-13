@@ -173,10 +173,8 @@ class Library:
         existing = self.find(path)
         if existing is not None and replace_key is not None and existing != replace_key:
             raise ValueError("このファイルは別の曲として登録されています。")
-        if existing is not None and replace_key is None:
-            return existing
         sample = path.parent == self.samples.resolve()
-        key = replace_key or (f"sample:{path.name}" if sample else uuid4().hex)
+        key = replace_key or existing or (f"sample:{path.name}" if sample else uuid4().hex)
         self.songs[key] = {**self.songs.get(key, {}), "path": path.name if sample else str(path),
                            "title": title, "info": info, "sample": sample}
         return key

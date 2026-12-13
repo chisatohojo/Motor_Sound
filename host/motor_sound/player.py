@@ -200,9 +200,11 @@ class Player:
         self.stream: Stream | None = None
         self.epoch = 0.0
 
-    def load(self, content: Arrangement, duration_us: int, profiles) -> None:
+    def load(self, content: Arrangement, duration_us: int, profiles, rate: int | None = None) -> None:
         self.stop()
         self.content, self.duration_us, self.profiles = content, duration_us, profiles
+        if rate is not None:
+            self.rate = rate
 
     def play(self, preview: bool) -> None:
         if self.state in ("playing", "buffering"):

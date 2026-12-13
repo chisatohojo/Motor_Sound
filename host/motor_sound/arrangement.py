@@ -75,7 +75,8 @@ def match_voices(motors, active, choices, playing, options, voice_pitch, voice_c
                 return (priority_rank(options, note.track), abs(voice_position[source] - target), -voice_count[source],
                         (note.number if target >= 2 / 3 else -note.number), -note.velocity, note.id)
             low = options.mode == "HIGH / LOW" and len(motors) == 2 and index == 1
-            return (note.number if low else -note.number, -note.velocity, note.id)
+            track_rank = priority_rank(options, note.track) if options.mode != "HIGH / LOW" else 0
+            return (track_rank, note.number if low else -note.number, -note.velocity, note.id)
 
         options_for_motor = sorted((note for note in active.values() if (motor.id, note.id) in choices), key=rank)
         candidates[motor.id] = [(key, note) for note in options_for_motor
