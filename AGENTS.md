@@ -1,6 +1,6 @@
 # Motor_Sound
 
-- Phase 2・3・4A は Pico 2（RP2350 ARM）と A4988 2台の PWM を維持し、モータープロファイル、MIDI 演奏と Windows GUI を対象とする。
+- Phase 5A は Pico 2（RP2350 ARM）の4チャネル PWM と Windows GUI を対象とする。現行 PC ツールは FW 0.2.0 の2台と FW 0.3.0 の4台に対応する。
 - ファームウェアは C++17 と Pico SDK、PC ツールは Python の `motor_sound` パッケージを使用する。
 - ピン割り当てと通信仕様の変更はコード・テスト・該当文書に反映する。
 - シリアルアクセスは GUI ワーカーに集約する。STOP でセッションを失効させ、プレビューで COM を開かない。

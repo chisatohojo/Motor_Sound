@@ -1,8 +1,8 @@
 # Motor_Sound
 
-Pico 2 と A4988 2台でステッピングモーターを駆動する、Floppotron 風の機械式楽器です。Windows の **Motor_Sound Player** で MIDI を開き、2台への割り当てとピアノロールを確認できます。実機演奏では Pico 2 が先行バッファを受け取り、独立した PWM スライスで STEP を生成します。
+Pico 2 と A4988 最大4台でステッピングモーターを駆動する、Floppotron 風の機械式楽器です。Windows の **Motor_Sound Player** は FW 0.2.0 の2ch と FW 0.3.0 の4ch に対応します。Pico は先行バッファと独立した PWM スライスで STEP を生成します。
 
-Phase 1 の実機試験はユーザー確認で **12/12 PASS**、FW 0.2.0 は **15/16 PASS** でした。評価付きスイープ P14 は部分合格で、Phase 4A.1 の Python 修正後に実機で再試験します。[Phase 1 の実機記録](docs/PHASE1_RESULTS.md) · [FW 0.2.0 の結果と P14 再試験](docs/PLAYER_TESTS.md)
+Phase 1 の実機試験はユーザー確認で **12/12 PASS**、FW 0.2.0 は P14 再試験を含め **16/16 PASS**。FW 0.3.0 の4台実機試験は Phase 5B で実施します。[FW 0.2.0 の実機結果](docs/PHASE4A1_RESULTS.md) · [Phase 5B 試験手順](docs/PHASE5B_TESTS.md)
 
 ## セットアップ・ビルド・テスト
 
@@ -24,7 +24,7 @@ VS Code の **Motor_Sound: GUI Preview** を開き、**サンプルを選択 →
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/gui.ps1 --preview --midi samples/04_original.mid
 ```
 
-同梱の [サンプル MIDI](samples/) は音階、2声、反行、オリジナル曲、テンポ変更、音域外、3音以上の和音、長い音符の8種類です。[GUI 操作マニュアル](docs/PLAYER.md)
+4声を試すにはプレビューで M3・M4 の **有効** をオンにして **09 四重奏** を再生します。既存8曲に四重奏、4音和音、5〜8音の和音、高密度4声、モーター別音域の5曲を追加しています。[サンプル MIDI](samples/) · [GUI 操作マニュアル](docs/PLAYER.md)
 
 ## 書き込みと初回確認
 
@@ -38,7 +38,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/host.ps1 ports
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/host.ps1 --port COM5 test T01
 ```
 
-`COM5` は実際のポートに置き換えます。対応する機器が1台なら `--port` を省略できます。自動検出が失敗したら一覧を再検索し、COM 番号を手動で指定します。T01 確認後に **Motor_Sound: GUI** を開き、FW 0.2.0 を確認します。最初の発音は P03・P04 の単音試聴、楽曲は P05 の音階から試す手順です。ファームウェアの停止機能は、物理的な電源遮断の代替ではありません。[P01〜P16](docs/PLAYER_TESTS.md) · [Phase 1 回帰試験 T01〜T12](docs/HARDWARE_TESTS.md)
+`COM5` は実際のポートに置き換えます。対応する機器が1台なら `--port` を省略できます。自動検出が失敗したら一覧を再検索し、COM 番号を手動で指定します。書き込み後は **Motor_Sound: GUI** で版と台数を確認します。ファームウェアの停止機能は、物理的な電源遮断の代替ではありません。[4台試験 Q01〜Q20](docs/PHASE5B_TESTS.md) · [Phase 1 回帰試験 T01〜T12](docs/HARDWARE_TESTS.md)
 
 ## CLI
 

@@ -22,7 +22,7 @@ int status(const Controller& control, char* line, std::size_t capacity) {
         used += added;
     }
     const auto tail = std::snprintf(line + used, capacity - used, "]}\n");
-    return tail < 0 ? -1 : used + tail;
+    return tail < 0 || static_cast<std::size_t>(tail) >= capacity - used ? -1 : used + tail;
 }
 }
 

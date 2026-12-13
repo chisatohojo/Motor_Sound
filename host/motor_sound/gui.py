@@ -187,6 +187,7 @@ class App:
         self.saved_routes = {route["motor"]: route for route in routes
                              if isinstance(route, dict) and type(route.get("motor")) is int}
         self.saved_mutes = saved.get("muted", ()) if isinstance(saved.get("muted", ()), list) else ()
+        self.mutes.update({p.id: tk.BooleanVar(self.root, p.id in self.saved_mutes) for p in self.profiles})
 
         root.title("Motor_Sound Player")
         root.geometry("1120x855")
@@ -824,7 +825,9 @@ class App:
             bpm = 60_000_000 / tempo.us_per_beat * self.speed.get() / 100
             self.tempo_text.set(f"{self.speed.get():.0f}% · {bpm:.0f} BPM")
         active = {event.tone.motor: event for event in frame.events}
-        usable = sum(p.enabled and not self.mutes[p.id].get() for p in self.active_profiles())
+        usable = sum(p.enabled and not self.mutes[p.id].get()
+                     and (self.mode.get() != "SOLO" or str(p.id) == self.solo.get())
+                     for p in self.active_profiles())
         self.motor_count_text.set(f"楽曲に使用可能 {usable}/{self.channel_count} ch")
         for profile in self.active_profiles():
             if profile.id not in self.motor_cards:

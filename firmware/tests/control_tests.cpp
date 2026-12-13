@@ -1,4 +1,5 @@
 #include "control.hpp"
+#include "protocol.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -383,6 +384,45 @@ void stream_compat() {
     f.at(settle_us);
     CHECK(f.motor.running == 1 && f.motor.directions[0]);
 }
+
+void four_channels() {
+    Fixture f;
+    CHECK(channel_count == 4 && f.motor.energized == 0);
+    for (unsigned i = 1; i <= 4; ++i) {
+        f.command("DIR " + std::to_string(i) + " 1");
+        f.command("FREQ " + std::to_string(i) + " " + std::to_string(200 * i) + " 100");
+    }
+    f.at(settle_us);
+    CHECK(f.motor.running == 15);
+    for (unsigned i = 0; i < 4; ++i)
+        CHECK(f.motor.directions[i] && f.controller.channels[i].pwm.requested == 200 * (i + 1));
+    f.command("DIR 3 0");
+    CHECK(f.motor.running == 11 && f.motor.energized == 11);
+    f.command("SYNC 262 330 100");
+    CHECK(f.motor.running == 8);
+    f.command("STOP");
+    CHECK(f.motor.running == 0 && f.motor.energized == 0);
+}
+
+void four_status() {
+    Fixture f;
+    f.command("BEGIN");
+    for (unsigned i = 1; i <= 4; ++i)
+        f.command("ADD 1 0 " + std::to_string(i) + " " + std::to_string(950000 + i * 193) + " 5000");
+    f.command("END 1 5000");
+    f.command("START 1");
+    f.at(stream_lead_ms * 1000);
+    CHECK(f.motor.starts == std::vector<Mask>{15});
+    const LineReader::Result query{true, Error::none, "STATUS"};
+    char buffer[response_buffer_size];
+    const auto size = handle_line(f.controller, query, buffer, sizeof(buffer));
+    CHECK(size > 600 && static_cast<unsigned>(size) < sizeof(buffer));
+    CHECK(std::string_view(buffer, size).find("\"channel\":4") != std::string_view::npos);
+    CHECK(handle_line(f.controller, query, buffer, static_cast<std::size_t>(size) + 1) == size);
+    CHECK(handle_line(f.controller, query, buffer, static_cast<std::size_t>(size)) < 0);
+    f.controller.disconnected();
+    CHECK(!f.motor.running && !f.motor.energized && f.controller.stream_status().free == stream_capacity);
+}
 }
 
 int main(int argc, char** argv) {
@@ -392,7 +432,8 @@ int main(int argc, char** argv) {
         {"timeout", timeout}, {"disconnect", disconnect}, {"recovery", recovery},
         {"stream_buffer", stream_buffer}, {"stream_order", stream_order}, {"stream_sync", stream_sync},
         {"stream_horizon", stream_horizon}, {"stream_stop", stream_stop}, {"stream_timeout", stream_timeout},
-        {"stream_usb", stream_usb}, {"stream_compat", stream_compat}
+        {"stream_usb", stream_usb}, {"stream_compat", stream_compat},
+        {"four_channels", four_channels}, {"four_status", four_status}
     };
     if (argc != 2) return 1;
     for (const auto& test : tests) {

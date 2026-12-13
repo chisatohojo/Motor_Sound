@@ -1,4 +1,6 @@
 import subprocess
+from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import mido
@@ -21,6 +23,7 @@ class NativeSerial:
         self.responses = bytearray()
         self.traffic = []
         self.disconnected = False
+        self.delay_ms = 0
 
     def send(self, line):
         self.process.stdin.write(line + b"\n")
@@ -39,6 +42,8 @@ class NativeSerial:
     def write(self, data):
         if self.disconnected:
             raise serial.SerialException("simulated disconnect")
+        if self.delay_ms:
+            self.advance(self.delay_ms)
         for line in data.splitlines():
             self.traffic.append(line.decode("ascii"))
             self.responses.extend(self.send(line) + b"\n")
@@ -62,11 +67,12 @@ class NativeSerial:
                 self.process.kill()
 
 
-@pytest.fixture
-def rig():
+@contextmanager
+def native_rig(channels):
     build = Path("build/native")
-    binary = next((path for path in (build / "motor_sound_protocol_legacy.exe",
-                                    build / "motor_sound_protocol_legacy") if path.is_file()), None)
+    name = "motor_sound_protocol_legacy" if channels == 2 else "motor_sound_protocol_sim"
+    binary = next((build / (name + suffix) for suffix in (".exe", "")
+                   if (build / (name + suffix)).is_file()), None)
     if binary is None:
         pytest.skip("Run scripts/test.ps1 to build the native protocol simulator")
     process = subprocess.Popen([str(binary.resolve())], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
@@ -75,12 +81,17 @@ def rig():
                     sleep=lambda seconds: wire.advance(max(1, round(seconds * 1000))))
     try:
         version = device.identify()
-        assert version.firmware == "0.2.0" and version.protocol == 1
+        assert version.firmware == ("0.2.0" if channels == 2 else "0.3.0") and version.protocol == 1
         player = Player(clock=device.clock)
         player.device, player.caps = device, capabilities(device)
         yield wire, device, player
     finally:
         wire.close()
+
+@pytest.fixture
+def rig():
+    with native_rig(2) as setup:
+        yield setup
 
 
 def prepare(path, engine):
@@ -233,3 +244,55 @@ def test_each_sample_produces_playable_events(file):
     assert all(50000 <= event.millihz <= 1000000 and 1 <= event.duration_ms <= 5000
                for event in window.events)
     assert all(event.at_ms + event.duration_ms <= window.total_ms for event in window.events)
+
+
+def test_four_voice_stress_with_serial_delay():
+    with native_rig(4) as (wire, device, engine):
+        profiles = tuple(replace(p, enabled=True) for p in load_profiles())
+        song = read_midi(Path("samples/12_four_channel_stress.mid"))
+        arrangement = arrange(song, profiles)
+        assert engine.caps.channels == 4 and engine.caps.capacity == 128
+        assert song.duration_us > 29_000_000
+        assert arrangement.counts.adopted == 3072
+        engine.load(arrangement, song.duration_us, profiles)
+        wire.delay_ms = 2
+        engine.play(False)
+        for _ in range(3000):
+            frame = engine.update()
+            if frame.state == "done":
+                break
+            wire.advance(15)
+        assert frame.state == "done"
+        assert sum(line.startswith("ADD ") for line in wire.traffic) == 3072
+        assert wire.measure() == (0, 0, 768)
+        assert len(device.status().channels) == 4
+        assert device.status().last_stop == "COMPLETE"
+
+
+@pytest.mark.parametrize("fault", ["stop", "drop", "lease", "starve"])
+def test_four_channels_stop_safely_and_old_session_is_rejected(fault):
+    with native_rig(4) as (wire, device, engine):
+        sid = int(device.command("BEGIN"))
+        for channel in range(1, 5):
+            device.command(f"ADD {sid} 0 {channel} {200000 * channel + 977} 5000")
+        device.command(f"ADV {sid} {150 if fault == 'starve' else 5100}")
+        device.command(f"START {sid}")
+        wire.advance(55)
+        assert wire.measure() == (15, 15, 1)
+        status = device.status()
+        assert [p.requested_hz for p in status.channels] == [200.977, 400.977, 600.977, 800.977]
+        if fault == "stop":
+            device.stop()
+        elif fault == "drop":
+            assert wire.send(b"@DROP") == b"OK"
+            device = Device(wire, clock=lambda: wire.now_ms / 1000)
+            device.identify()
+        else:
+            wire.advance(150 if fault == "starve" else 1000)
+        assert wire.measure() == (0, 0, 1)
+        assert device.status().last_stop == {
+            "stop": "STOP", "drop": "USB_LOST", "lease": "TIMEOUT", "starve": "BUFFER"
+        }[fault]
+        with pytest.raises(Rejected, match="SESSION"):
+            device.command(f"ADD {sid} 0 4 440000 100")
+        assert device.command("BSTAT").split()[-1] == "128"

@@ -130,3 +130,24 @@ def test_gui_stop_is_responsive_during_serial_request(gui):
         assert not any(command.startswith("START") for command in board.commands)
     finally:
         release.set()
+
+
+def test_four_voice_gui_preview(gui):
+    root, new = gui
+    calls = []
+
+    def forbidden(*_):
+        calls.append(True)
+        raise AssertionError("preview opened serial")
+
+    app = new(True, connector=forbidden, ports=forbidden)
+    assert set(app.motor_cards) == {1, 2, 3, 4}
+    app.toggle_motor(3, True)
+    app.toggle_motor(4, True)
+    app.load(Path("samples/09_quartet.mid"))
+    pump(root, lambda: app.ready)
+    app.play_or_pause()
+    pump(root, lambda: len(app.frame.events) == 4)
+    assert not calls
+    assert len(app.timeline_lanes) == 4
+    assert all("仮想発音" in var.get() for var in app.motor_cards.values())

@@ -1,15 +1,15 @@
-# Phase 1 ハードウェア
+# Motor_Sound ハードウェア
 
-Windows PC は USB CDC 経由で Pico 2（RP2350 ARM Cortex-M33）に指令を送ります。Pico 2 の PWM と GPIO が 2台の A4988 を制御します。STEP の周期は各 PWM スライスが決めます。
+Windows PC は USB CDC 経由で Pico 2（RP2350 ARM Cortex-M33）に指令を送ります。FW 0.3.0 の PWM と GPIO は A4988 を4台まで制御します。
 
 ## ピン割り当て
 
-| 信号 | Motor 1 GPIO（物理ピン） | Motor 2 GPIO（物理ピン） |
-| --- | --- | --- |
-| STEP | GP0（1） | GP4（6） |
-| DIR | GP1（2） | GP5（7） |
-| ENABLE | GP2（4） | GP6（9） |
-| PWM スライス | 0 A | 2 A |
+| 信号 | M1 GPIO（物理ピン） | M2 GPIO（物理ピン） | M3 GPIO（物理ピン） | M4 GPIO（物理ピン） |
+| --- | --- | --- | --- | --- |
+| STEP | GP0（1） | GP4（6） | GP8（11） | GP12（16） |
+| DIR | GP1（2） | GP5（7） | GP9（12） | GP13（17） |
+| ENABLE | GP2（4） | GP6（9） | GP10（14） | GP14（19） |
+| PWM スライス | 0 A | 2 A | 4 A | 6 A |
 
 各 PWM スライスの A/B 出力はカウンタと分周を共有します。独立した発音周波数が必要なチャンネルは別スライスに割り当てます。[Pico 2 ピン配置](https://pip-assets.raspberrypi.com/categories/1005-raspberry-pi-pico-2/documents/RP-008301-DS-1-Pico-2-Pinout.pdf) · [Pico SDK PWM API](https://www.raspberrypi.com/documentation/pico-sdk/hardware.html#hardware_pwm)
 
@@ -17,7 +17,8 @@ Windows PC は USB CDC 経由で Pico 2（RP2350 ARM Cortex-M33）に指令を�
 
 - Pico 2 は USB 給電。A4988 の VDD は 3.3 V、VMOT は 12 V、GND は共通。各 VMOT の直近に 100 µF 電解コンデンサを接続します。
 - ENABLE は LOW で励磁し、外部 10 kΩ でプルアップ。STEP と DIR は外部 10 kΩ でプルダウン。RESET と SLEEP は HIGH、MS1・MS2・MS3 は LOW（フルステップ）です。
-- 2台とも R100（0.1 Ω）、VREF 0.560 V に調整済みです。仕様の計算式 `ITripMAX = VREF / (8 × Rs)` から電流制限設定値は 0.7 A。フルステップ駆動時の相電流は設定値の約 70.7%（約 0.495 A）です。[Allegro A4988 データシート](https://www.allegromicro.com/-/media/files/datasheets/a4988-datasheet.pdf)
+- M1・M2 は R100（0.1 Ω）、VREF 0.560 V に調整済みです。仕様の計算式 `ITripMAX = VREF / (8 × Rs)` から電流制限設定値は 0.7 A。フルステップ駆動時の相電流は設定値の約 70.7%（約 0.495 A）です。[Allegro A4988 データシート](https://www.allegromicro.com/-/media/files/datasheets/a4988-datasheet.pdf)
+- M3・M4 は OUKEDA 8HY2001-10（20 mm 角、NEMA8）。0.320 V は R100 を仮定した VREF の暫定案です。定格、相配線、実際の検出抵抗・VREF を給電前に確認してください。[Phase 5B 実機試験](PHASE5B_TESTS.md)
 
 | NEMA17 モーター仕様 | 値 |
 | --- | --- |
