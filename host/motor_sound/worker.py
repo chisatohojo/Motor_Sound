@@ -6,10 +6,10 @@ from time import monotonic, sleep
 from serial.tools import list_ports
 
 from .device import DeviceError, NoCommunication, connect
-from .diagnostics import hardware_test, require_idle, sweep
+from .diagnostics import audition_scale, hardware_test, require_idle, sweep
 from .player import Player, capabilities
 
-OPERATIONS = ("audition", "sweep", "diagnostic")
+OPERATIONS = ("audition", "scale", "sweep", "diagnostic")
 
 
 class Worker:
@@ -193,9 +193,20 @@ class Worker:
                     device.direction(profile.id, profile.direction)
                     device.freq(profile.id, hz, ms)
                     self.log(device.wait_idle((profile.id,), ms))
+                elif job == "scale":
+                    audition_scale(device, args[0])
                 elif job == "diagnostic":
                     device.log = lambda direction, line: self._report(f"{direction} {line}")
-                    hardware_test(device, args[0], self._report)
+                    if args[0] in ("T13", "T14"):
+                        profile = args[1]
+                        ms = min(max(200, profile.min_ms), profile.max_ms)
+                        device.direction(profile.id, profile.direction)
+                        device.freq(profile.id, profile.preview_hz(50), ms)
+                        self._report(device.wait_idle((profile.id,), ms))
+                    elif args[0] in ("T15", "T16"):
+                        audition_scale(device, args[1])
+                    else:
+                        hardware_test(device, args[0], self._report)
                     self.emit("diagnostic", f"{args[0]} の CLI 処理終了。観察結果を記録してください。")
                 else:
                     self._sweep(device, *args)

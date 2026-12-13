@@ -8,6 +8,7 @@ SWEEP_HZ = (50, 65, 82, 100, 131, 165, 196, 220, 262, 330, 392, 440, 523, 659, 7
 RATINGS = ("正常発音", "音量不足", "ガタつき", "共振", "脱調の疑い", "発音不可", "未評価")
 SCALE = (60, 62, 64, 65, 67, 69, 71, 72)
 TEST_IDS = tuple(f"T{number:02}" for number in range(1, 13))
+EXPANSION_TEST_IDS = ("T13", "T14", "T15", "T16")
 SWEEP_FIELDS = (
     "timestamp", "channel", "requested_hz", "actual_hz", "error_hz",
     "duration_ms", "direction", "rating", "notes",
@@ -68,6 +69,19 @@ def require_idle(status: Status, reason: str | None = None) -> None:
         raise DeviceError("チャンネルが停止状態にありません。")
     if reason and status.last_stop != reason:
         raise DeviceError(f"停止理由は {status.last_stop} です。期待値は {reason} でした。")
+
+
+def audition_scale(device: Device, profile) -> None:
+    from .profiles import fold
+
+    targets = [fold(profile, note) for note in SCALE]
+    if any(target is None for target in targets):
+        raise ValueError("このプロファイルの音域では全8音を試聴できません。")
+    ms = min(max(200, profile.min_ms), profile.max_ms)
+    device.direction(profile.id, profile.direction)
+    for _, hz in targets:
+        device.freq(profile.id, hz, ms)
+        device.wait_idle((profile.id,), ms)
 
 
 def hardware_test(device: Device, test_id: str, report=print) -> None:

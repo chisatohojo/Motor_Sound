@@ -51,6 +51,22 @@ def main():
                                                                             (62, 65, 69, 74)))
                                             for pitch in chord])])
     write(output, "08_long_note", [("Long notes", [(0, 69, 6720), (7680, 72, 720)])])
+    voices = [[76, 79, 77, 81, 79, 77, 76, 74], [72, 74, 72, 76, 77, 74, 72, 71],
+              [67, 69, 65, 69, 67, 65, 67, 62], [60, 64, 62, 65, 60, 62, 60, 67]]
+    write(output, "09_quartet", [(f"Voice {i + 1}", notes(voice, 360, 320))
+                                for i, voice in enumerate(voices)])
+    write(output, "10_four_voice_chords", [(f"Chord voice {i + 1}", notes(voice, 480, 430))
+                                          for i, voice in enumerate(voices)])
+    write(output, "11_polyphony_overflow", [("5 and 8 note chords",
+          [(tick, pitch, 440) for tick, chord in ((0, (60, 64, 67, 71, 74)),
+                                                 (480, (61, 63, 65, 68, 70, 72, 75, 77)))
+           for pitch in chord])])
+    write(output, "12_four_channel_stress", [(f"Pulse {i + 1}", [
+        (beat * 35 + (beat // 64) * 180, voice[beat % len(voice)], 20)
+        for beat in range(768)]) for i, voice in enumerate(voices)])
+    write(output, "13_motor_ranges", [(f"Register {i + 1}", notes(voice, 360, 300))
+          for i, voice in enumerate(([88, 93, 96, 100], [64, 69, 73, 76],
+                                     [48, 50, 53, 57], [35, 36, 31, 29]))])
 
 
 if __name__ == "__main__":

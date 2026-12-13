@@ -10,16 +10,17 @@ from queue import Empty, Queue
 from tkinter import filedialog, ttk
 
 from .arrangement import MODES, Assignment, Route, arrange
-from .diagnostics import RATINGS, TEST_IDS
+from .diagnostics import EXPANSION_TEST_IDS, RATINGS, TEST_IDS
 from .midi import read_midi
 from .player import Frame, limited_end
-from .profiles import (PROFILE_PATH, apply_observations, load_player_settings, load_profiles,
+from .profiles import (PROFILE_PATH, ROLES, apply_observations, load_player_settings, load_profiles,
                        note_name, read_observations, save_profiles, sweep_points)
 from .worker import Worker
 
 BG, PANEL, EDGE = "#111822", "#1b2634", "#344357"
 INK, MUTED, AQUA, AMBER = "#ebf2fa", "#a6b8c9", "#48d6c1", "#f5b264"
 COLORS = (AQUA, AMBER, "#aeb7ff", "#f38ab5")
+ALL_TEST_IDS = TEST_IDS + EXPANSION_TEST_IDS
 SAMPLES = {
     "01  ドレミファソラシド": "01_scale.mid",
     "02  2声の和音": "02_duet.mid",
@@ -29,6 +30,11 @@ SAMPLES = {
     "06  オクターブ補正": "06_octaves.mid",
     "07  3音以上の和音": "07_polyphony.mid",
     "08  長い音符": "08_long_note.mid",
+    "09  四重奏": "09_quartet.mid",
+    "10  4音和音": "10_four_voice_chords.mid",
+    "11  5〜8音の和音": "11_polyphony_overflow.mid",
+    "12  高密度4声": "12_four_channel_stress.mid",
+    "13  モーター別音域": "13_motor_ranges.mid",
 }
 
 TESTS = (
@@ -44,6 +50,10 @@ TESTS = (
     ("演奏中の STOP", "12 V ON。CLI が送る STOP 後、両方が idle になることを確認。"),
     ("ハートビート停止", "12 V ON。約 1 秒で両方停止し、TIMEOUT になることを確認。"),
     ("USB 切断", "発音後、5 秒以内に Pico の USB を抜く。停止を確認し、再接続後は T01 を個別実行。"),
+    ("4ch 用 · M3 単音", "新規モーターの給電前確認後、M3 の 50 Hz・200 ms を確認。"),
+    ("4ch 用 · M4 単音", "新規モーターの給電前確認後、M4 の 50 Hz・200 ms を確認。"),
+    ("4ch 用 · M3 音階", "M3 の単音確認後、設定した範囲内の音階を試聴。"),
+    ("4ch 用 · M4 音階", "M4 の単音確認後、設定した範囲内の音階を試聴。"),
 )
 
 PROFILE_FIELDS = (
@@ -53,6 +63,7 @@ PROFILE_FIELDS = (
     ("min_note", "MIDI 下限", int), ("max_note", "MIDI 上限", int),
     ("pitch_factor", "音程補正係数", float), ("octave_shift", "オクターブ補正", int),
     ("min_ms", "最短発音 ms", int), ("max_ms", "最大連続発音 ms", int),
+    ("model", "モーター型番", str),
 )
 
 
@@ -121,7 +132,7 @@ class App:
         self.pending_analysis = False
         self.ready = self.closing = False
         self.connected = False
-        self.channel_count = 2
+        self.channel_count = 4 if preview else 2
         self.song = self.arrangement = None
         self.frame = Frame("idle", 0)
         self.timeline_lanes = {}
@@ -147,6 +158,9 @@ class App:
             saved = {}
         mode = saved.get("mode")
         self.mode = tk.StringVar(root, mode if mode in MODES else "AUTO")
+        saved_order = saved.get("high_order", ())
+        self.high_order = tk.StringVar(root, ",".join(map(str, saved_order)) if isinstance(saved_order, list) else "")
+        self.motor_count_text = tk.StringVar(root)
         solo = saved.get("solo")
         self.solo = tk.StringVar(root, str(solo) if type(solo) is int and solo > 0 else "1")
         self.preview = tk.BooleanVar(root, preview)
@@ -176,7 +190,7 @@ class App:
 
         root.title("Motor_Sound Player")
         root.geometry("1120x855")
-        root.minsize(1000, 720)
+        root.minsize(1000, 800 if preview else 720)
         root.protocol("WM_DELETE_WINDOW", self.close)
         root.bind("<Escape>", lambda _: self.stop())
         style_window(root)
@@ -262,6 +276,10 @@ class App:
 
         self.motor_strip = ttk.Frame(self.home)
         self.motor_strip.pack(fill="x", pady=(0, 8))
+        ttk.Label(self.motor_strip, textvariable=self.motor_count_text, style="Muted.TLabel").pack(anchor="w")
+        self.motor_grid = ttk.Frame(self.motor_strip)
+        self.motor_grid.pack(fill="x")
+        self.motor_grid.bind("<Configure>", lambda _: self.layout_motor_cards())
         self.rebuild_motor_cards()
         self.lower = ttk.Frame(self.home)
         self.lower.pack(fill="both", expand=True)
@@ -282,7 +300,7 @@ class App:
         self.reflow()
 
     def reflow(self, _=None):
-        compact = self.root.winfo_height() < 805
+        compact = self.root.winfo_height() < (900 if self.channel_count > 2 else 805)
         if self.compact == compact:
             return
         self.compact = compact
@@ -300,20 +318,42 @@ class App:
             self.log_box.pack(fill="x")
 
     def rebuild_motor_cards(self):
-        for widget in self.motor_strip.winfo_children():
+        self.motor_columns = None
+        for widget in self.motor_grid.winfo_children():
             widget.destroy()
         self.motor_cards.clear()
         for profile in self.active_profiles():
-            card = self.card(self.motor_strip, f"{profile.name} · CH {profile.id}"
-                             f"  |  推奨 {profile.recommended_min_hz:.1f}–{profile.recommended_max_hz:.1f} Hz")
-            card.pack(side="left", fill="both", expand=True, padx=(0, 8))
+            card = self.card(self.motor_grid, f"{profile.name} · CH {profile.id}"
+                             f"  |  {profile.recommended_min_hz:.0f}–{profile.recommended_max_hz:.0f} Hz 推奨")
             var = tk.StringVar(self.root, "停止中")
-            ttk.Label(card, textvariable=var, justify="left", width=45).pack(side="left", anchor="w")
             if profile.id not in self.mutes:
                 self.mutes[profile.id] = tk.BooleanVar(self.root, profile.id in self.saved_mutes)
-            ttk.Checkbutton(card, text="ミュート", variable=self.mutes[profile.id],
-                            command=self.rebuild_arrangement).pack(side="right", anchor="n")
+            toggles = ttk.Frame(card)
+            toggles.pack(side="right", anchor="n")
+            enabled = tk.BooleanVar(self.root, profile.enabled)
+            ttk.Checkbutton(toggles, text="有効", variable=enabled,
+                            command=lambda i=profile.id, v=enabled: self.toggle_motor(i, v.get())).pack(anchor="w")
+            ttk.Checkbutton(toggles, text="ミュート", variable=self.mutes[profile.id],
+                            command=self.rebuild_arrangement).pack(anchor="w")
+            ttk.Label(card, textvariable=var, justify="left").pack(side="left", anchor="w")
             self.motor_cards[profile.id] = var
+        self.layout_motor_cards()
+
+    def layout_motor_cards(self):
+        columns = 4 if self.motor_grid.winfo_width() >= 1240 else 2
+        if columns == self.motor_columns:
+            return
+        self.motor_columns = columns
+        for i in range(4):
+            self.motor_grid.columnconfigure(i, weight=int(i < columns), uniform="motors" if i < columns else "")
+        for i, card in enumerate(self.motor_grid.winfo_children()):
+            card.grid(row=i // columns, column=i % columns, padx=(0, 6), pady=(0, 3), sticky="nsew")
+
+    def toggle_motor(self, motor, value):
+        self.profiles = tuple(replace(p, enabled=value) if p.id == motor else p for p in self.profiles)
+        if self.profile().id == motor:
+            self.enabled.set(value)
+        self.rebuild_arrangement()
 
     def build_settings(self):
         self.motors.columnconfigure((0, 1), weight=1, uniform="settings")
@@ -335,15 +375,15 @@ class App:
             ttk.Entry(edit, textvariable=var, width=13).grid(row=row, column=col + 1, sticky="ew", padx=(0, 10))
         self.avoid = tk.StringVar(self.root)
         self.role = tk.StringVar(self.root)
-        ttk.Label(edit, text="苦手な帯域 Hz").grid(row=7, column=0, sticky="w")
-        ttk.Entry(edit, textvariable=self.avoid, width=13).grid(row=7, column=1, sticky="ew", padx=(0, 10))
-        ttk.Label(edit, text="用途").grid(row=7, column=2, sticky="w")
-        ttk.Combobox(edit, textvariable=self.role, values=("melody", "accompaniment", "any"),
-                     state="readonly", width=12).grid(row=7, column=3, sticky="ew")
+        ttk.Label(edit, text="苦手な帯域 Hz").grid(row=8, column=0, sticky="w")
+        ttk.Entry(edit, textvariable=self.avoid, width=13).grid(row=8, column=1, sticky="ew", padx=(0, 10))
+        ttk.Label(edit, text="用途").grid(row=8, column=2, sticky="w")
+        ttk.Combobox(edit, textvariable=self.role, values=ROLES,
+                     state="readonly", width=12).grid(row=8, column=3, sticky="ew")
         self.measured = tk.StringVar(self.root)
-        ttk.Label(edit, textvariable=self.measured, style="Muted.TLabel").grid(row=8, columnspan=4, sticky="w", pady=5)
+        ttk.Label(edit, textvariable=self.measured, style="Muted.TLabel").grid(row=9, columnspan=4, sticky="w", pady=5)
         ttk.Button(edit, text="設定を適用して保存", style="Primary.TButton",
-                   command=self.apply_settings).grid(row=9, columnspan=4, sticky="w", pady=(5, 0))
+                   command=self.apply_settings).grid(row=10, columnspan=4, sticky="w", pady=(5, 0))
 
         routing = self.card(self.motors, "割り当て")
         routing.grid(row=1, column=0, sticky="nsew", padx=(0, 9))
@@ -371,6 +411,10 @@ class App:
                 entry.bind("<Return>", lambda _: self.rebuild_arrangement())
         ttk.Label(routing, text="TRACK 指定は1始まり。空欄はすべて。", style="Muted.TLabel").grid(
             row=len(self.profiles) + 1, columnspan=4, sticky="w", pady=5)
+        ttk.Label(routing, text="高→低の CH 順（例 1,3,2,4）").grid(row=len(self.profiles) + 2, columnspan=2, sticky="w")
+        order_entry = ttk.Entry(routing, textvariable=self.high_order, width=12)
+        order_entry.grid(row=len(self.profiles) + 2, column=2, columnspan=2, sticky="w")
+        order_entry.bind("<Return>", lambda _: self.rebuild_arrangement())
 
         scan = self.card(self.motors, "発音試聴・周波数スイープ")
         scan.grid(row=0, column=1, rowspan=2, sticky="nsew")
@@ -392,6 +436,7 @@ class App:
         self.scan_buttons = [
             ttk.Button(buttons, text="単音試聴", command=lambda: self.run_sweep(single=True)),
             ttk.Button(buttons, text="スイープ開始", command=self.run_sweep),
+            ttk.Button(buttons, text="音階試聴", command=self.audition_scale),
         ]
         for button in self.scan_buttons:
             button.pack(side="left", padx=(0, 6))
@@ -415,7 +460,7 @@ class App:
     def build_diagnostics(self):
         card = self.card(self.diagnostics, "Phase 1 回帰試験 · 個別実行")
         card.pack(fill="x")
-        self.test = ttk.Combobox(card, values=TEST_IDS, state="readonly", width=7)
+        self.test = ttk.Combobox(card, values=ALL_TEST_IDS, state="readonly", width=7)
         self.test.set("T01")
         self.test.grid(row=0, column=0, padx=(0, 8), sticky="w")
         self.test_description = tk.StringVar(self.root)
@@ -475,7 +520,17 @@ class App:
         for button in self.device_buttons:
             button.configure(state="disabled" if preview else "normal")
         self.port.configure(state="disabled" if preview else "normal")
+        channels = 4 if preview else 2
+        if channels != self.channel_count:
+            self.set_channel_count(channels)
         self.refresh_controls()
+
+    def set_channel_count(self, channels):
+        self.channel_count = channels
+        self.root.minsize(1000, 800 if channels > 2 else 720)
+        self.rebuild_motor_cards()
+        self.reflow()
+        self.rebuild_arrangement()
 
     def active_profiles(self):
         return tuple(profile for profile in self.profiles if profile.id <= self.channel_count)
@@ -490,8 +545,11 @@ class App:
             if (number is not None and number < 1) or (midi_channel is not None and not 1 <= midi_channel <= 16):
                 raise ValueError("トラックは1以上、MIDI チャンネルは1–16です。")
             routes.append(Route(motor, number, midi_channel))
+        order = tuple(int(item.strip()) for item in self.high_order.get().split(",") if item.strip())
+        if len(set(order)) != len(order) or any(item not in range(1, 5) for item in order):
+            raise ValueError("高→低の順序には重複しない CH 1〜4 を指定してください。")
         return Assignment(self.mode.get(), tuple(routes), int(self.solo.get()),
-                          frozenset(motor for motor, value in self.mutes.items() if value.get()))
+                          frozenset(motor for motor, value in self.mutes.items() if value.get()), order)
 
     def choose_song(self):
         path = filedialog.askopenfilename(filetypes=[("MIDI", "*.mid *.midi"), ("すべて", "*.*")])
@@ -618,7 +676,7 @@ class App:
                 raise ValueError("トラックと MIDI チャンネルは整数または空欄です。") from None
         save_profiles(profiles, self.profile_path,
                       settings={"mode": options.mode, "solo": options.solo, "routes": routes,
-                                "muted": sorted(options.muted)})
+                                "muted": sorted(options.muted), "high_order": list(options.high_order)})
         self.profiles = profiles
         self.load_profile_editor()
         self.rebuild_motor_cards()
@@ -650,8 +708,8 @@ class App:
             p = self.profile()
             val = {key: var.get() for key, var in self.scan_vars.items()}
             ms, rest = int(val["ms"]), int(val["rest"])
-            if not p.enabled or not p.min_ms <= ms <= p.max_ms or rest < 0:
-                raise ValueError("有効なモーターと、プロファイル内の発音時間を設定してください。")
+            if p.id > self.channel_count or not p.min_ms <= ms <= p.max_ms or rest < 0:
+                raise ValueError("接続機器のモーターと、プロファイル内の発音時間を指定してください。")
             self.error.set("")
             if single:
                 self.worker.submit("audition", p, p.preview_hz(float(val["single"])), ms)
@@ -670,6 +728,16 @@ class App:
             self.refresh_controls()
         except ValueError as exc:
             self.show_error(str(exc))
+
+    def audition_scale(self):
+        profile = self.profile()
+        if profile.id > self.channel_count:
+            self.show_error("このモーターには4ch 対応機器が必要です。")
+            return
+        if self.connected and not self.preview.get() and not self.diagnostic_running:
+            if self.worker.submit("scale", profile):
+                self.diagnostic_running = True
+                self.refresh_controls()
 
     def record_rating(self):
         if self.worker.rating(self.rating_token, self.sweep_rating.get(), self.sweep_notes.get()):
@@ -711,17 +779,22 @@ class App:
             self.show_error(str(exc))
 
     def describe_test(self):
-        title, behavior = TESTS[TEST_IDS.index(self.test.get())]
+        title, behavior = TESTS[ALL_TEST_IDS.index(self.test.get())]
         self.test_description.set(f"{title}\n{behavior}")
 
     def start_diagnostic(self):
         if self.connected and not self.preview.get() and not self.diagnostic_running:
+            if self.test.get() in EXPANSION_TEST_IDS and self.channel_count < 4:
+                self.show_error("T13〜T16 には4ch 対応機器が必要です。")
+                return
             self.error.set("")
             self.test_active = self.test.get()
             self.diagnostic_running = True
             self.refresh_controls()
             append_text(self.diagnostic_box, f"{self.test_active} を開始")
-            self.worker.submit("diagnostic", self.test_active)
+            profile = None if self.test_active in TEST_IDS else next(
+                p for p in self.profiles if p.id == (3 if self.test_active in ("T13", "T15") else 4))
+            self.worker.submit("diagnostic", self.test_active, profile)
 
     def persist_diagnostic(self):
         if not self.test_active:
@@ -751,6 +824,8 @@ class App:
             bpm = 60_000_000 / tempo.us_per_beat * self.speed.get() / 100
             self.tempo_text.set(f"{self.speed.get():.0f}% · {bpm:.0f} BPM")
         active = {event.tone.motor: event for event in frame.events}
+        usable = sum(p.enabled and not self.mutes[p.id].get() for p in self.active_profiles())
+        self.motor_count_text.set(f"楽曲に使用可能 {usable}/{self.channel_count} ch")
         for profile in self.active_profiles():
             if profile.id not in self.motor_cards:
                 continue
@@ -848,9 +923,7 @@ class App:
                     port, version, channels = data
                     self.connection.set(f"{port} · FW {version} · {channels} ch")
                     if channels != self.channel_count:
-                        self.channel_count = channels
-                        self.rebuild_motor_cards()
-                        self.rebuild_arrangement()
+                        self.set_channel_count(channels)
                 else:
                     self.connection.set("シリアル無効" if self.preview.get() else "未接続")
                 self.refresh_controls()
