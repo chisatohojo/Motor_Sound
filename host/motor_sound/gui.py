@@ -1476,6 +1476,7 @@ def portable_smoke(root, report):
             stage = 3
         elif stage == 3 and "模擬接続エラー" in app.error.get():
             result["connection_error_shown"] = True
+            result.update(portable_audio_smoke(app))
             atomic_write(report, json.dumps(result, ensure_ascii=False).encode())
             app.close()
             return
@@ -1484,6 +1485,34 @@ def portable_smoke(root, report):
     root.after(50, check)
     root.mainloop()
     return int("error" in result)
+
+
+def portable_audio_smoke(app):
+    import numpy as np
+    from .audio_capture import AudioError, Endpoint, endpoints
+    from .audio_live import Snapshot
+    from .audio_pitch import Analyzer, PitchSettings
+    from types import SimpleNamespace
+    from time import monotonic
+
+    app.preview.set(True)
+    app.change_mode()
+    app.tabs.select(5)
+    rate = 48000
+    settings = PitchSettings(mode="POLY", settle_ms=0)
+    t = np.arange(settings.window) / rate
+    audio = sum(.18 * np.sin(2 * np.pi * f * t) for f in (262, 440, 660)).astype(np.float32)
+    now = monotonic()
+    result = Analyzer(rate, 1, settings).feed(audio.tobytes(), now)
+    source = SimpleNamespace(endpoint=Endpoint(0, "Synthetic", rate, 1), dropped=0, settings=settings, output=None)
+    app.audio_panel.draw(source, Snapshot(result, now, now, now))
+    try:
+        devices, _ = endpoints()
+        device_count = len(devices)
+    except AudioError:
+        device_count = None
+    return dict(audio_tab=app.tabs.tab(5, "text"), audio_preview_notes=[p.note for p in result.stable],
+                wasapi_devices=device_count, audio_preview_label=app.audio_panel.pitch.get())
 
 
 if __name__ == "__main__":

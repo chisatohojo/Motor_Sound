@@ -65,4 +65,8 @@
 
 ## Phase 4C
 
-- WASAPI Loopback 入力、CPU の FFT と音程安定化、FW 0.3.0 の個別発音によるリアルタイム出力を実装。合成信号での推定、連続発音上限、STOP・ハートビート・異常時停止を検証。GUI、遅延測定、配布検証を進める。
+- WASAPI Loopback、FFT と音程安定化、4種類の演奏モード、リアルタイム音声タブを実装。FW 0.3.0 の個別発音を使い、連続発音上限、STOP・ハートビート・異常時停止を模擬通信で検証した。[実装・操作](REALTIME_AUDIO.md)
+- C++ 22/22、Python 136/136 PASS。Pico 2 Release ビルドは既存 UF2 と同じ SHA-256 `46896f4cc66016925b3a97a26ffa3cc983748912bfa4a5c44d493752903d07c7`。ローカルのモータープロファイルを保全した。
+- Windows の既定再生先で合成和音262・440・660 Hz を44.1 kHz・ステレオで取得し、75フレームで3音をすべて認識した。入力ブロック欠落は0。画面記録は `artifacts/gui-phase4c-realtime.png`。[ソフトウェア計測](PHASE4C_METRICS.md)
+- Windows x64 版 0.5.0 を `dist/releases/v0.5.0/` と `dist/latest/` に生成。ZIP は20,751,416バイト、SHA-256 `9ec2885adfab808a9a380d26f8827db0001cbd2075f03d4318806587114cbf9c`。日本語パスで外部 Python を PATH から外し、MIDI・音声プレビュー、WASAPI デバイス一覧、0.4.0 の `data/` からの移行を検証した。[ポータブル版](PORTABLE.md)
+- 実機モーターでの Phase 4C 試験、STEP 出力の実測と機械音までの遅延、別の Windows PC の検証は残件。M4 は交換まで無効。[Phase 4C 実機確認](PHASE4C_TESTS.md)

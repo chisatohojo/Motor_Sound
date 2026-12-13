@@ -11,7 +11,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 def collect_licenses(root):
     root.mkdir(exist_ok=True)
-    dependencies = ("mido", "packaging", "pyinstaller")
+    dependencies = ("mido", "numpy", "packaging", "pyaudiowpatch", "pyinstaller")
     for name in dependencies:
         distribution = importlib.metadata.distribution(name)
         files = [entry for entry in distribution.files or ()
@@ -49,13 +49,13 @@ def publish(stage, dist):
     (stage / "docs").mkdir(exist_ok=True)
     for doc in ("PLAYER.md", "SWEEP.md", "HARDWARE.md", "HARDWARE_TESTS.md", "PHASE5B_RESULTS.md",
                 "PHASE5B_TESTS.md", "PHASE4B_TESTS.md", "PLAYER_TESTS.md", "PHASE1_RESULTS.md",
-                "PHASE4A1_RESULTS.md", "PROTOCOL.md"):
+                "PHASE4A1_RESULTS.md", "PHASE4C_TESTS.md", "REALTIME_AUDIO.md", "PROTOCOL.md"):
         shutil.copyfile(Path("docs") / doc, stage / "docs" / doc)
     (stage / "config").mkdir(exist_ok=True)
     shutil.copyfile("host/motor_sound/default_profiles.json", stage / "config/default_profiles.json")
     collect_licenses(stage / "licenses")
 
-    release = dist / "releases" / "v0.4.0"
+    release = dist / "releases" / "v0.5.0"
     latest = dist / "latest"
     release.mkdir(parents=True, exist_ok=True)
     latest.mkdir(parents=True, exist_ok=True)

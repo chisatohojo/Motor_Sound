@@ -39,10 +39,20 @@ GUI は Python 標準の Tkinter を使用します。動作は `scripts/gui.ps1
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build_portable.ps1
-./.venv/Scripts/python.exe scripts/verify_portable.py dist/releases/v0.4.0/Motor_Sound_Player_Portable_win-x64.zip artifacts/phase4b-portable-smoke.json
+./.venv/Scripts/python.exe scripts/verify_portable.py dist/releases/v0.5.0/Motor_Sound_Player_Portable_win-x64.zip artifacts/phase4c-portable-smoke.json
 ```
 
 PyInstaller 6.22.3 の one-directory ビルドを使用します。Tcl/Tk、Python と実行時依存を同梱し、登録済みのサンプル13曲と明示した文書だけをステージへ追加します。検証スクリプトは日本語の一時フォルダーに展開し、Python を含まない PATH で2回起動します。[PyInstaller の配布形式](https://www.pyinstaller.org/en/latest/usage.html)
+
+## 音声の検証
+
+```powershell
+$env:PYTHONPATH = 'host'
+./.venv/Scripts/python.exe scripts/measure_realtime.py artifacts/phase4c-metrics.json
+./.venv/Scripts/python.exe scripts/verify_loopback.py artifacts/phase4c-wasapi.json
+```
+
+`measure_realtime.py` は合成信号と模擬 USB 応答で計測します。`verify_loopback.py` は Windows の既定再生デバイスへ短い合成和音を再生し、WASAPI で取得します。どちらも Pico への指令は送信しません。[音声の処理と通信方式](REALTIME_AUDIO.md)
 
 ライブラリは依存を追加せず既存プロファイルと同じ JSON 系の保存手順を使えるため、バージョン付き JSON を選びました。書き換えは同一フォルダーの一時ファイルから置換し、直前の版を `.bak` に保持します。開発版は `config/library.json`、配布版は exe 隣の `data/library.json`。配布版では既存の開発プロファイルを自動取得せず、GUI の **旧設定を取り込む** で明示的に移行します。
 

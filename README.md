@@ -1,10 +1,10 @@
 # Motor_Sound
 
-**Motor_Sound Player 0.4.0** は Windows x64 用ポータブル版と VS Code の開発タスクで利用できます。ライブラリ、プレイリスト、曲別設定、編曲分析を追加しました。[配布版の使い方](docs/PORTABLE.md) · [アプリの実機確認](docs/PHASE4B_TESTS.md)
+**Motor_Sound Player 0.5.0** は Windows x64 のデスクトップ音声を WASAPI Loopback で取得し、リアルタイムに演奏へ割り当てます。MIDI ライブラリ、プレイリスト、曲別設定、編曲分析も利用できます。[配布版の使い方](docs/PORTABLE.md) · [リアルタイム音声](docs/REALTIME_AUDIO.md) · [Phase 4C 実機確認](docs/PHASE4C_TESTS.md)
 
 Pico 2 と A4988 最大4台でステッピングモーターを駆動する、Floppotron 風の機械式楽器です。Windows の **Motor_Sound Player** は FW 0.2.0 の2ch と FW 0.3.0 の4ch に対応します。Pico は先行バッファと独立した PWM スライスで STEP を生成します。
 
-Phase 1 は **12/12 PASS**、FW 0.2.0 は **16/16 PASS**。FW 0.3.0 は **19/20 PASS** で、M4 の異音による Q08 を再確認予定です。現行運用は M1〜M3 の3台です。[Phase 5B 実機結果](docs/PHASE5B_RESULTS.md)
+Phase 1 は **12/12 PASS**、FW 0.2.0 は **16/16 PASS**。Phase 4B の B01〜B11 は **11/11 PASS** です。Phase 5B の4台試験は **19/20 PASS** で、M4 の異音による Q08 を再確認予定です。現行運用は M1〜M3 の3台です。[Phase 4B 実機結果](docs/PHASE4B_TESTS.md) · [Phase 5B 実機結果](docs/PHASE5B_RESULTS.md)
 
 ## セットアップ・ビルド・テスト
 

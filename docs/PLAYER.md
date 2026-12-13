@@ -6,6 +6,8 @@ FW 0.3.0 は4台、FW 0.2.0 は2台を表示します。新規設定では M1〜
 
 ## 起動
 
+デスクトップ音声のプレビューと演奏は **リアルタイム音声** タブを使います。[リアルタイム音声の操作](REALTIME_AUDIO.md)
+
 VS Code の **Terminal → Run Task** から **Motor_Sound: GUI Preview** を選ぶと、実機を使わずにファイルを読み込めます。Pico 2 を接続するときは **Motor_Sound: GUI** を選びます。Windows PowerShell から実行する場合は次のコマンドです。
 
 ```powershell
