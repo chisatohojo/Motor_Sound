@@ -5,6 +5,7 @@ from time import monotonic, sleep
 
 from serial.tools import list_ports
 
+from .audio_live import RealtimeOutput
 from .device import DeviceError, NoCommunication, connect
 from .diagnostics import audition_scale, hardware_test, require_idle, sweep
 from .player import Player, capabilities
@@ -27,6 +28,7 @@ class Worker:
         self.connector, self.ports = connector, ports
         self.player = Player(self.log)
         self.play_token = None
+        self.realtime = None
         self.preview = False
         self.connected_port = None
         self._firmware_alerts = None
@@ -84,6 +86,7 @@ class Worker:
         self.emit("connection", (self.connected_port, device.version.firmware, self.player.caps.channels))
 
     def _disconnect(self):
+        self._end_realtime()
         self.play_token = None
         device = self.player.device
         try:
@@ -102,6 +105,12 @@ class Worker:
         if self.preview or self.player.device is None:
             raise DeviceError("実機モードで対応する Pico に接続してください。")
         return self.player.device
+
+    def _end_realtime(self):
+        if self.realtime is not None:
+            output, self.realtime = self.realtime, None
+            output.source.stop()
+            self.emit("realtime", (output.source, None))
 
     def _report(self, item):
         self.log(item)
@@ -151,6 +160,9 @@ class Worker:
 
     def _handle(self, job, args):
         player = self.player
+        if self.realtime is not None and job in ("load", "play", "pause", "seek", "speed", *OPERATIONS):
+            # These operations require an explicit STOP before changing the output owner.
+            return
         if job == "mode":
             self._disconnect()
             player.stop()
@@ -172,9 +184,25 @@ class Worker:
         elif job == "play":
             player.play(self.preview)
             self.play_token = args[0] if args else None
+        elif job == "realtime_start":
+            source, profiles = args
+            if source.cancelled.is_set() or self.realtime is not None:
+                return
+            device = self._device()
+            if device.version.firmware != "0.3.0":
+                raise DeviceError("リアルタイム演奏には FW 0.3.0 が必要です。")
+            self.play_token = None
+            player.stop(emergency=True)
+            self._checkpoint()
+            profiles = tuple(p for p in profiles if p.id <= player.caps.channels and p.enabled)
+            if not profiles:
+                raise DeviceError("リアルタイム演奏に使えるモーターがありません。")
+            self.realtime = RealtimeOutput(device, source, profiles)
+            self.emit("realtime", (source, "演奏中"))
         elif job == "pause":
             player.pause()
         elif job == "stop":
+            self._end_realtime()
             self.play_token = None
             try:
                 player.stop(emergency=True)
@@ -244,6 +272,8 @@ class Worker:
                 try:
                     if job is not None:
                         self._handle(job, args)
+                    if self.realtime is not None and not self._cancel.is_set():
+                        self.realtime.update()
                     frame = self.player.update() if not self._cancel.is_set() else None
                     if frame is not None and frame.state == "done" and self.play_token is not None:
                         self.emit("song_finished", self.play_token)
@@ -259,6 +289,9 @@ class Worker:
                             info = device.status()
                         if info is not None:
                             alerts = (info.last_stop, info.last_error)
+                            if self.realtime is not None and (info.last_stop in ("WATCHDOG", "TIMEOUT", "USB_LOST", "BUFFER")
+                                                              or info.last_error != "NONE"):
+                                raise DeviceError(f"Pico が停止しました ({info.last_stop} / {info.last_error})")
                             if alerts != self._firmware_alerts:
                                 if (info.last_stop in ("WATCHDOG", "TIMEOUT", "USB_LOST", "BUFFER")
                                         or info.last_error != "NONE"):
@@ -268,6 +301,7 @@ class Worker:
                 except (InterruptedError, KeyboardInterrupt):
                     pass
                 except (DeviceError, OSError, ValueError) as exc:
+                    self._end_realtime()
                     self.play_token = None
                     self.log(f"異常 · {exc}")
                     self.emit("error", str(exc))
