@@ -10,7 +10,7 @@ from serial.tools import list_ports
 
 VID_PID = (0x2E8A, 0x0009)
 MAX_LINE = 96
-MAX_REPLY = 768
+MAX_REPLY = 1536
 REPLY_TIMEOUT = 0.45
 Logger = Callable[[str, str], None]
 

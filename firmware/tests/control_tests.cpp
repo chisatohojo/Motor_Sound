@@ -107,7 +107,7 @@ void parser() {
                          "FREQ 1 440.0.0 1", "FREQ 1 -440 1", "FREQ 1 440 1234567890"})
         CHECK(parse(invalid, parsed) == Error::syntax);
     CHECK(parse("FREQ 0 440 1", parsed) == Error::channel);
-    CHECK(parse("DIR 3 1", parsed) == Error::channel);
+    CHECK(parse("DIR 5 1", parsed) == Error::channel);
     CHECK(parse("DIR 2 2", parsed) == Error::range);
     CHECK(parse("BOGUS", parsed) == Error::command);
     CHECK(parse("STOP", parsed) == Error::none && parsed.op == Op::stop);
@@ -155,7 +155,7 @@ void sync() {
     f.at(settle_us - 1);
     CHECK(f.motor.running == 0);
     f.at(settle_us);
-    CHECK(f.motor.running == all_channels && f.motor.starts == std::vector<Mask>{all_channels});
+    CHECK(f.motor.running == 3 && f.motor.starts == std::vector<Mask>{3});
     CHECK(f.controller.channels[0].deadline == f.controller.channels[1].deadline);
 
     Fixture replacement;
@@ -201,7 +201,7 @@ void timeout() {
     f.at(250000);
     f.command("HEARTBEAT");
     f.at(1249999);
-    CHECK(f.motor.running == all_channels);
+    CHECK(f.motor.running == 3);
     f.command("FREQ 1 440 5000");
     f.command("STATUS");
     f.motor.clock = 1250000;
@@ -280,9 +280,9 @@ void stream_sync() {
     f.at(epoch - 1);
     CHECK(f.motor.energized == 0);
     f.at(epoch);
-    CHECK(f.motor.starts == std::vector<Mask>{3} && f.motor.running == all_channels);
+    CHECK(f.motor.starts == std::vector<Mask>{3} && f.motor.running == 3);
     f.at(epoch + 30000);
-    CHECK(f.motor.starts[1] == 1 && f.motor.running == all_channels);
+    CHECK(f.motor.starts[1] == 1 && f.motor.running == 3);
     f.at(epoch + 60000);
     CHECK(f.motor.running == 2);
     f.at(epoch + 100000);

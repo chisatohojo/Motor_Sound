@@ -12,10 +12,7 @@
 using namespace motor_sound;
 
 namespace {
-struct Pins { unsigned step, dir, enable, slice; };
-constexpr std::array<Pins, channel_count> pins{{{0, 1, 2, 0}, {4, 5, 6, 2}}};
-static_assert(pins[0].slice == (pins[0].step >> 1) && pins[1].slice == (pins[1].step >> 1));
-static_assert(pins[0].slice != pins[1].slice);
+constexpr auto& pins = motor_pins;
 
 void output(unsigned pin, bool value) {
     gpio_init(pin);
@@ -60,7 +57,7 @@ public:
         // Freeze before forcing low so even a pulse that just rose meets minimum width.
         hw_clear_bits(&pwm_hw->en, slice_mask(mask));
         busy_wait_us_32(edge_guard_us);
-        for (unsigned i = 0; i < pins.size(); ++i) {
+        for (unsigned i = 0; i < channel_count; ++i) {
             if (!(mask & (1u << i))) continue;
             gpio_set_outover(pins[i].step, GPIO_OVERRIDE_LOW);
             gpio_put(pins[i].enable, true);
@@ -76,7 +73,7 @@ public:
 private:
     static uint32_t slice_mask(Mask mask) {
         uint32_t result = 0;
-        for (unsigned i = 0; i < pins.size(); ++i)
+        for (unsigned i = 0; i < channel_count; ++i)
             if (mask & (1u << i)) result |= 1u << pins[i].slice;
         return result;
     }

@@ -65,8 +65,8 @@ class NativeSerial:
 @pytest.fixture
 def rig():
     build = Path("build/native")
-    binary = next((path for path in (build / "motor_sound_protocol_sim.exe",
-                                    build / "motor_sound_protocol_sim") if path.is_file()), None)
+    binary = next((path for path in (build / "motor_sound_protocol_legacy.exe",
+                                    build / "motor_sound_protocol_legacy") if path.is_file()), None)
     if binary is None:
         pytest.skip("Run scripts/test.ps1 to build the native protocol simulator")
     process = subprocess.Popen([str(binary.resolve())], stdin=subprocess.PIPE, stdout=subprocess.PIPE)

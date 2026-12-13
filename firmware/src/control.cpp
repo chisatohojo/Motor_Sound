@@ -126,7 +126,7 @@ Error parse(std::string_view line, Command& command) {
             if (channel < 1 || channel > channel_count) return Error::channel;
         }
         const unsigned index = channel - 1;
-        command.mask = def.op == Op::sync ? all_channels : 1u << index;
+        command.mask = def.op == Op::sync ? 0b0011u : 1u << index;
         if (def.op == Op::dir) {
             if (tokens[2] != "0" && tokens[2] != "1") return Error::range;
             command.direction = tokens[2] == "1";
