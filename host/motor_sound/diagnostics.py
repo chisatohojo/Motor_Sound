@@ -22,7 +22,7 @@ def semitones(start: int, end: int) -> tuple[float, ...]:
 
 def sweep(
     device: Device, output: Path, channel: int, frequencies, duration_ms: int, rest_ms: int,
-    direction: int | None = None, review=None,
+    direction: int | None = None, review=None, *, progress=None,
 ) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("x", newline="", encoding="utf-8-sig") as stream:
@@ -33,29 +33,34 @@ def sweep(
             device.direction(channel, direction)
         for index, frequency in enumerate(frequencies):
             if index:
+                if progress:
+                    progress("rest", index + 1, frequency)
                 device.wait(rest_ms / 1000)
+            if progress:
+                progress("playing", index + 1, frequency)
             timestamp = datetime.now().astimezone().isoformat(timespec="milliseconds")
             device.freq(channel, frequency, duration_ms)
             result = device.wait_idle((channel,), duration_ms).channel(channel)
-            if review:
-                try:
+            try:
+                if review:
                     rating, notes = review(result)
-                except (KeyboardInterrupt, EOFError):
-                    rating, notes = RATINGS[-1], ""
-                    interrupted = True
                 else:
-                    interrupted = False
-            else:
-                rating, notes, interrupted = RATINGS[-1], "", False
-            writer.writerow({
-                "timestamp": timestamp, "channel": channel, "requested_hz": result.requested_hz,
-                "actual_hz": result.actual_hz, "error_hz": result.error_hz,
-                "duration_ms": result.duration_ms, "direction": result.direction,
-                "rating": rating, "notes": notes,
-            })
+                    rating, notes = RATINGS[-1], ""
+            except (KeyboardInterrupt, EOFError, InterruptedError, DeviceError):
+                writer.writerow(sweep_row(timestamp, result, RATINGS[-1], ""))
+                stream.flush()
+                raise
+            writer.writerow(sweep_row(timestamp, result, rating, notes))
             stream.flush()
-            if interrupted:
-                raise KeyboardInterrupt
+
+
+def sweep_row(timestamp, result, rating, notes):
+    return {
+        "timestamp": timestamp, "channel": result.channel, "requested_hz": result.requested_hz,
+        "actual_hz": result.actual_hz, "error_hz": result.error_hz,
+        "duration_ms": result.duration_ms, "direction": result.direction,
+        "rating": rating, "notes": notes,
+    }
 
 
 def require_idle(status: Status, reason: str | None = None) -> None:

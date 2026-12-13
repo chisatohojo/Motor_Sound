@@ -33,7 +33,9 @@
 - ローカル成果物は `artifacts/Motor_Sound.uf2`、`artifacts/Motor_Sound.elf`、`artifacts/Motor_Sound.map`。UF2 の SHA-256 は `dad692d8b143854fd078ff155db6ed83f08de3cb75f9785ceb9d94e35a58cb65`。
 - 画面記録は `artifacts/gui-preview.png`、`artifacts/gui-motors.png`、`artifacts/gui-diagnostics.png`。サンプル MIDI は `samples/` に保存した。
 
-## 実機で確認する項目
+## 2026-12-13 Phase 4A.1
 
-- 新 UF2 の書き込み、P01〜P16、旧 T01〜T12 の実機回帰は未実施。最初に 12 V を切った状態で新 FW の識別と初期状態を確認する。
-- 実 USB の持続転送余裕、STEP の波形精度、同期開始の時間差、音響周波数、音圧、共振、脱調限界、長時間の温度特性は未確認。低音のガタつきとモーター別の実用音域は、実機スイープで記録する。
+- FW 0.2.0 のユーザー確認で P01〜P13・P15〜P16 が PASS、P14 は部分合格（15/16 PASS）。P05 を含む後続の MIDI 演奏の合格を記録した。
+- P14 の旧実装は評価キューを待つ間にシリアル状態を確認せず、評価や待機通知を個々の音と結び付けていなかった。実機で停止した際の操作・通信ログがないため、その場での直接の引き金は未特定。Python 側で待機中の STATUS、音ごとの評価受付、古い通知の破棄、状態表示を追加した。
+- GUI と模擬シリアルで評価 ON/OFF の3音、CSV、模擬時計で11秒待った後の再開、各段階の停止、切断、GUI 終了、再実行を確認した。C++ 20/20、Python 73/73。FW 0.2.0 と既存 UF2 を使用する。
+- 残作業は [P14 の実機再試験](PLAYER_TESTS.md#p14-の再試験)。STEP 波形、同期精度、音響特性、温度などの定量評価は未実施。

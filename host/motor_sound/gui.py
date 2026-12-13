@@ -127,6 +127,8 @@ class App:
         self.timeline_lanes = {}
         self.last_draw = None
         self.sweep_observations = None
+        self.sweep_output = None
+        self.rating_token = None
         self.diagnostic_running = False
         self.test_active = None
         self.seek_drag = False
@@ -215,7 +217,7 @@ class App:
             ("再検索", lambda: self.worker.submit("ports")),
             ("自動接続", lambda: self.connect(None)),
             ("手動接続", lambda: self.connect(self.port.get().strip())),
-            ("切断", lambda: self.worker.submit("disconnect")),
+            ("切断", self.disconnect),
         ):
             button = ttk.Button(connect, text=title, command=callback)
             button.pack(side="left", padx=(0, 7))
@@ -398,8 +400,11 @@ class App:
             row=5, columnspan=4, sticky="w", pady=4)
         ttk.Combobox(scan, textvariable=self.sweep_rating, values=RATINGS, state="readonly",
                      width=12).grid(row=6, columnspan=2, sticky="w")
-        ttk.Entry(scan, textvariable=self.sweep_notes, width=18).grid(row=6, column=2, columnspan=2, sticky="ew")
-        self.rate_button = ttk.Button(scan, text="評価を記録して次へ", command=self.record_rating, state="disabled")
+        notes = ttk.Entry(scan, textvariable=self.sweep_notes, width=18)
+        notes.grid(row=6, column=2, columnspan=2, sticky="ew")
+        notes.bind("<Return>", lambda _: self.record_rating())
+        self.rate_button = ttk.Button(scan, text="評価を記録して次へ", command=self.record_rating,
+                                      style="Primary.TButton", state="disabled")
         self.rate_button.grid(row=7, columnspan=4, sticky="w", pady=8)
         ttk.Separator(scan).grid(row=8, columnspan=4, sticky="ew", pady=9)
         ttk.Button(scan, text="評価 CSV を開く", command=self.import_sweep).grid(row=9, columnspan=2, sticky="w")
@@ -463,6 +468,7 @@ class App:
         self.banner.set("プレビュー · 実機出力なし" if preview else "実機モード · USB CDC")
         self.connection.set("シリアル無効" if preview else "未接続")
         self.connected = False
+        self.finish_sweep("モード変更により停止")
         self.worker.submit("mode", preview)
         if not preview:
             self.worker.submit("ports")
@@ -557,7 +563,11 @@ class App:
 
     def stop(self):
         self.worker.submit("stop")
-        self.rate_button.configure(state="disabled")
+        self.finish_sweep("ユーザーによる停止")
+
+    def disconnect(self):
+        self.worker.submit("disconnect")
+        self.finish_sweep("切断により停止")
 
     def change_seek(self, event):
         if event and event.type == tk.EventType.KeyRelease and event.keysym not in ("Left", "Right", "Home", "End"):
@@ -651,7 +661,10 @@ class App:
                 for point in points:
                     p.preview_hz(point)
                 output = Path("artifacts") / f"sweep_m{p.id}_{stamp()}.csv"
-                self.worker.submit("sweep", output, p, points, ms, rest, self.rated.get())
+                if not self.worker.submit("sweep", output, p, points, ms, rest, self.rated.get()):
+                    return
+                self.sweep_output = output
+                self.clear_rating()
                 self.sweep_feedback.set(f"保存先 {output}")
             self.diagnostic_running = True
             self.refresh_controls()
@@ -659,10 +672,21 @@ class App:
             self.show_error(str(exc))
 
     def record_rating(self):
-        self.worker.rating(self.sweep_rating.get(), self.sweep_notes.get())
+        if self.worker.rating(self.rating_token, self.sweep_rating.get(), self.sweep_notes.get()):
+            self.clear_rating()
+            self.sweep_feedback.set("評価を保存中…")
+
+    def clear_rating(self):
+        self.rating_token = None
         self.rate_button.configure(state="disabled")
         self.sweep_notes.set("")
         self.sweep_rating.set(RATINGS[-1])
+
+    def finish_sweep(self, message):
+        if self.sweep_output is not None:
+            self.sweep_output = None
+            self.clear_rating()
+            self.sweep_feedback.set(message)
 
     def import_sweep(self):
         path = filedialog.askopenfilename(filetypes=[("CSV", "*.csv")])
@@ -834,19 +858,29 @@ class App:
                 self.append_log(data)
             elif kind == "error":
                 self.error.set(data)
+                self.finish_sweep(f"スイープ異常 · {data}")
             elif kind == "diagnostic":
                 append_text(self.diagnostic_box, data)
             elif kind == "operation":
-                self.diagnostic_running = bool(data)
+                self.diagnostic_running = bool(data) or self.sweep_output is not None
                 self.refresh_controls()
-                if not data:
-                    self.rate_button.configure(state="disabled")
-            elif kind == "sweep_done":
-                self.sweep_feedback.set(f"CSV 保存完了 · {data}")
+            elif kind == "sweep_progress":
+                output, phase, index, total, hz = data
+                if output == self.sweep_output:
+                    label = "発音中" if phase == "playing" else "次の発音まで休止中"
+                    self.sweep_feedback.set(f"{label} · {index}/{total} · {hz:g} Hz")
+            elif kind == "sweep_end":
+                output, outcome = data
+                if output == self.sweep_output:
+                    label = {"complete": f"スイープ完了 · {output}", "cancelled": "スイープ停止"}
+                    self.finish_sweep(label.get(outcome, f"スイープ異常 · {outcome}"))
             elif kind == "sweep_sample":
-                self.sweep_feedback.set(f"CH {data.channel} · STEP {data.requested_hz:.3f} Hz\n"
-                                        f"PWM 設定 {data.actual_hz:.3f} Hz。音質を入力してください。")
-                self.rate_button.configure(state="normal")
+                output, token, reading = data
+                if output == self.sweep_output:
+                    self.rating_token = token
+                    self.sweep_feedback.set(f"評価入力待ち · CH {reading.channel} · {reading.requested_hz:g} Hz\n"
+                                            f"PWM 設定 {reading.actual_hz:.3f} Hz")
+                    self.rate_button.configure(state="normal")
         while True:
             try:
                 token, result, error = self.results.get_nowait()

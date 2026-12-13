@@ -6,7 +6,7 @@ from time import monotonic, sleep
 from serial.tools import list_ports
 
 from .device import DeviceError, NoCommunication, connect
-from .diagnostics import hardware_test, sweep
+from .diagnostics import hardware_test, require_idle, sweep
 from .player import Player, capabilities
 
 OPERATIONS = ("audition", "sweep", "diagnostic")
@@ -18,6 +18,7 @@ class Worker:
     def __init__(self, *, connector=connect, ports=list_ports.comports):
         self.messages = Queue()
         self._ratings = Queue()
+        self._rating_token = None
         self._jobs = deque()
         self._operation = False
         self._guard = threading.Lock()
@@ -40,9 +41,9 @@ class Worker:
     def submit(self, job, *args):
         with self._guard:
             if self.closed.is_set():
-                return
+                return False
             if job in OPERATIONS and (self._operation or any(item[0] in OPERATIONS for item in self._jobs)):
-                return
+                return False
             if job == "close":
                 self._jobs.clear()
             elif job in ("stop", "mode", "disconnect"):
@@ -54,9 +55,15 @@ class Worker:
                 self._jobs.appendleft((job, args))
             else:
                 self._jobs.append((job, args))
+            return True
 
-    def rating(self, value, notes):
-        self._ratings.put((value, notes))
+    def rating(self, token, value, notes):
+        with self._guard:
+            if token is None or token is not self._rating_token or self._cancel.is_set():
+                return False
+            self._rating_token = None
+            self._ratings.put((value, notes))
+            return True
 
     def _checkpoint(self):
         if self._cancel.is_set():
@@ -98,18 +105,47 @@ class Worker:
         self.log(item)
         self.emit("diagnostic", str(item))
 
-    def _review(self, reading):
-        self.emit("sweep_sample", reading)
-        while True:
-            try:
+    def _review(self, device, output, reading):
+        token = object()
+        with self._guard:
+            self._rating_token = token
+        try:
+            require_idle(device.status())
+            self.emit("sweep_sample", (output, token, reading))
+            next_status = device.clock() + 0.25
+            while True:
                 self._checkpoint()
-            except InterruptedError:
-                # The CLI sweep helper preserves the last completed row on interruption.
-                raise KeyboardInterrupt from None
-            try:
-                return self._ratings.get(timeout=0.05)
-            except Empty:
-                pass
+                if device.clock() >= next_status:
+                    require_idle(device.status())
+                    next_status = device.clock() + 0.25
+                try:
+                    return self._ratings.get(timeout=0.04)
+                except Empty:
+                    pass
+        finally:
+            with self._guard:
+                self._rating_token = None
+                while not self._ratings.empty():
+                    self._ratings.get_nowait()
+
+    def _sweep(self, device, output, profile, frequencies, ms, rest_ms, rated):
+        def progress(state, index, hz):
+            self._checkpoint()
+            self.emit("sweep_progress", (output, state, index, len(frequencies), hz))
+
+        outcome = "complete"
+        try:
+            sweep(device, output, profile.id, frequencies, ms, rest_ms, profile.direction,
+                  (lambda reading: self._review(device, output, reading)) if rated else None,
+                  progress=progress)
+        except (InterruptedError, KeyboardInterrupt):
+            outcome = "cancelled"
+            raise
+        except (DeviceError, OSError, ValueError) as exc:
+            outcome = str(exc)
+            raise
+        finally:
+            self.emit("sweep_end", (output, outcome))
 
     def _handle(self, job, args):
         player = self.player
@@ -118,6 +154,7 @@ class Worker:
             player.stop()
             self.preview = args[0]
             self.emit("mode", self.preview)
+            self.emit("operation", None)
         elif job == "ports" and not self.preview:
             self.emit("ports", tuple((port.device, port.description)
                                     for port in sorted(self.ports(), key=lambda port: port.device)))
@@ -126,6 +163,7 @@ class Worker:
         elif job == "disconnect":
             self._disconnect()
             self.log("切断")
+            self.emit("operation", None)
         elif job == "load":
             player.load(*args)
         elif job == "play":
@@ -160,18 +198,16 @@ class Worker:
                     hardware_test(device, args[0], self._report)
                     self.emit("diagnostic", f"{args[0]} の CLI 処理終了。観察結果を記録してください。")
                 else:
-                    output, profile, frequencies, ms, rest_ms, rated = args
-                    while not self._ratings.empty():
-                        self._ratings.get_nowait()
-                    sweep(device, output, profile.id, frequencies, ms, rest_ms,
-                          profile.direction, self._review if rated else None)
-                    self.emit("sweep_done", output)
+                    self._sweep(device, *args)
             finally:
                 try:
                     device.stop()
+                except (DeviceError, OSError) as exc:
+                    self.log(f"STOP 応答なし · {exc}")
+                    if device.synced and not self._cancel.is_set():
+                        raise
                 finally:
                     device.log = original_log
-                    self.emit("operation", None)
 
     def _run(self):
         last_frame = 0.0
@@ -227,6 +263,7 @@ class Worker:
                     if job in OPERATIONS:
                         with self._guard:
                             self._operation = False
+                        self.emit("operation", None)
                 if job is None:
                     sleep(0.012)
         finally:

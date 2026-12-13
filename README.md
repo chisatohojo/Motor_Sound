@@ -2,7 +2,7 @@
 
 Pico 2 と A4988 2台でステッピングモーターを駆動する、Floppotron 風の機械式楽器です。Windows の **Motor_Sound Player** で MIDI を開き、2台への割り当てとピアノロールを確認できます。実機演奏では Pico 2 が先行バッファを受け取り、独立した PWM スライスで STEP を生成します。
 
-Phase 1 の実機試験はユーザー確認で **12/12 PASS** でした。低音域のガタつきと初回 COM 自動検出の失敗が報告されています。新ファームウェア 0.2.0 の実機試験は未実施です。[実機試験記録](docs/PHASE1_RESULTS.md) · [新しい実機試験手順](docs/PLAYER_TESTS.md)
+Phase 1 の実機試験はユーザー確認で **12/12 PASS**、FW 0.2.0 は **15/16 PASS** でした。評価付きスイープ P14 は部分合格で、Phase 4A.1 の Python 修正後に実機で再試験します。[Phase 1 の実機記録](docs/PHASE1_RESULTS.md) · [FW 0.2.0 の結果と P14 再試験](docs/PLAYER_TESTS.md)
 
 ## セットアップ・ビルド・テスト
 
