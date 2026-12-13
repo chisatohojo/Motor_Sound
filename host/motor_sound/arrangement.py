@@ -26,6 +26,8 @@ class Assignment:
     solo: int = 1
     muted: frozenset[int] = frozenset()
     high_order: tuple[int, ...] = ()
+    octave: int = 0
+    priority: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,7 @@ class Counts:
 class Arrangement:
     tones: tuple[Tone, ...]
     counts: Counts
+    outcomes: dict[int, str] | None = None
 
 
 def match_voices(motors, active, choices, playing, options, voice_pitch, voice_count):
@@ -69,7 +72,7 @@ def match_voices(motors, active, choices, playing, options, voice_pitch, voice_c
         def rank(note):
             source = note.track, note.channel
             if options.mode == "AUTO":
-                return (abs(voice_position[source] - target), -voice_count[source],
+                return (priority_rank(options, note.track), abs(voice_position[source] - target), -voice_count[source],
                         (note.number if target >= 2 / 3 else -note.number), -note.velocity, note.id)
             low = options.mode == "HIGH / LOW" and len(motors) == 2 and index == 1
             return (note.number if low else -note.number, -note.velocity, note.id)
@@ -97,6 +100,10 @@ def match_voices(motors, active, choices, playing, options, voice_pitch, voice_c
     return selected
 
 
+def priority_rank(options, track):
+    return options.priority.index(track) if track in options.priority else len(options.priority)
+
+
 def arrange(song: Song, profiles: tuple[MotorProfile, ...], options: Assignment = Assignment()) -> Arrangement:
     if options.mode not in MODES:
         raise ValueError("割り当てモードが不正です。")
@@ -107,7 +114,7 @@ def arrange(song: Song, profiles: tuple[MotorProfile, ...], options: Assignment 
                             key=lambda profile: profile.id))
     order = {motor: index for index, motor in enumerate(options.high_order)}
     use_matching = len(profiles) > 2 or any(profile.id > 2 for profile in profiles) or (
-        options.mode == "HIGH / LOW" and bool(order))
+        options.mode == "HIGH / LOW" and bool(order)) or bool(options.priority)
     if options.mode == "HIGH / LOW" and order:
         profiles = tuple(sorted(profiles, key=lambda p: (order.get(p.id, len(order)), p.id)))
     route = {entry.motor: entry for entry in options.routes}
@@ -123,25 +130,29 @@ def arrange(song: Song, profiles: tuple[MotorProfile, ...], options: Assignment 
               for profile in profiles for key, counts in voices.items()}
 
     choices = {}
+    outcomes = {}
     eligible, filtered, out_of_range = [], 0, 0
     percussion = sum(note.percussion for note in song.notes)
     for note in song.notes:
         if note.percussion:
+            outcomes[note.id] = "percussion"
             continue
         possible = [profile for profile in profiles if options.mode != "TRACK"
                     or route.get(profile.id, Route(profile.id)).accepts(note)]
         if not possible:
             filtered += 1
+            outcomes[note.id] = "filtered"
             continue
         key = (note.track, note.channel)
         for profile in possible:
-            target = fold(profile, note.number, shifts[profile.id, key])
+            target = fold(profile, note.number, shifts[profile.id, key] + options.octave)
             if target is not None:
                 choices[profile.id, note.id] = target
         if any((profile.id, note.id) in choices for profile in possible):
             eligible.append(note)
         else:
             out_of_range += 1
+            outcomes[note.id] = "range"
 
     edges = sorted((t, start, note.id, note) for note in eligible
                    for t, start in ((note.start_us, True), (note.end_us, False)))
@@ -215,4 +226,6 @@ def arrange(song: Song, profiles: tuple[MotorProfile, ...], options: Assignment 
                          key=lambda tone: (tone.start_us, tone.motor)))
     counts = Counts(len(song.notes), len(adopted), len(folded), len(eligible) - len(adopted),
                     out_of_range, filtered, percussion)
-    return Arrangement(notes, counts)
+    for note in eligible:
+        outcomes[note.id] = ("folded" if note.id in folded else "adopted") if note.id in adopted else "reduced"
+    return Arrangement(notes, counts, outcomes)

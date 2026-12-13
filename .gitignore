@@ -1,6 +1,7 @@
 /.tools/
 /.venv/
 /build/
+/dist/
 /artifacts/*
 !/artifacts/.gitkeep
 __pycache__/
@@ -8,3 +9,4 @@ __pycache__/
 *.egg-info/
 /config/motor_profiles.local.json
 /config/motor_profiles.local.json.*
+/config/library.json*
