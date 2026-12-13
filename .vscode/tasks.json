@@ -2,6 +2,13 @@
   "version": "2.0.0",
   "tasks": [
     {
+      "label": "Motor_Sound: Build Windows Portable",
+      "type": "process",
+      "command": "powershell.exe",
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "${workspaceFolder}/scripts/build_portable.ps1"],
+      "problemMatcher": []
+    },
+    {
       "label": "Motor_Sound: GUI",
       "type": "process",
       "command": "powershell.exe",
