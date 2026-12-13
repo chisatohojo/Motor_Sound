@@ -140,6 +140,7 @@ class App:
         self.worker = worker or Worker()
         self.analysis = ThreadPoolExecutor(max_workers=1, thread_name_prefix="midi-analysis")
         self.results = Queue()
+        self.compare_results = Queue()
         self.analysis_id = 0
         self.pending_analysis = False
         self.pending_path = None
@@ -152,6 +153,7 @@ class App:
         self.queue_paths = deque()
         self.recency_key = None
         self.comparison = None
+        self.analysis_base = ""
         self.frame = Frame("idle", 0)
         self.timeline_lanes = {}
         self.last_draw = None
@@ -554,7 +556,7 @@ class App:
         ttk.Label(section, textvariable=self.analysis_summary, justify="left", wraplength=830).pack(anchor="w")
         commands = ttk.Frame(section)
         commands.pack(fill="x", pady=(4, 0))
-        ttk.Button(commands, text="仮想1〜4台を比較", command=lambda: self.rebuild_arrangement(compare=True)).pack(side="left")
+        ttk.Button(commands, text="仮想1〜4台を比較", command=self.compare_configurations).pack(side="left")
         ttk.Button(commands, text="分析 CSV を保存", command=self.export_analysis).pack(side="left", padx=6)
         matrix = ttk.Frame(self.arrangement_page)
         matrix.pack(fill="both", expand=True)
@@ -595,6 +597,32 @@ class App:
                         writer.writerows(comparisons)
             except OSError as exc:
                 self.show_error(str(exc))
+
+    def compare_configurations(self):
+        if not self.song or self.pending_analysis:
+            self.show_error("MIDI を読み込んでから比較してください。")
+            return
+        try:
+            settings = self.collect_song_settings()
+            options = self.options()
+        except ValueError as exc:
+            self.show_error(str(exc))
+            return
+        token, song, candidates = self.analysis_id, self.song, self.profiles
+
+        def compare():
+            try:
+                rows = []
+                for count in range(1, 5):
+                    virtual = tuple(replace(p, enabled=p.id <= count) for p in candidates)
+                    result = arrange(song, virtual, options)
+                    _, peak, _, _ = summarize(song, result, settings.rate)
+                    rows.append((count, result.counts.adopted, peak))
+                self.compare_results.put((token, rows, None))
+            except ValueError as exc:
+                self.compare_results.put((token, None, str(exc)))
+
+        self.analysis.submit(compare)
 
     def build_diagnostics(self):
         card = self.card(self.diagnostics, "Phase 1 回帰試験 · 個別実行")
@@ -742,12 +770,12 @@ class App:
         self.cancel_playlist()
         self.request_analysis(path)
 
-    def rebuild_arrangement(self, compare=False):
+    def rebuild_arrangement(self):
         if self.song or self.pending_path is not None:
             self.cancel_playlist()
-            self.request_analysis(self.pending_path, compare=compare, restore=False)
+            self.request_analysis(self.pending_path, restore=False)
 
-    def request_analysis(self, path, *, autoplay=None, compare=False, restore=True):
+    def request_analysis(self, path, *, autoplay=None, restore=True):
         self.worker.submit("stop")
         self.finish_sweep("曲の編曲により停止")
         self.recency_key = None
@@ -768,7 +796,7 @@ class App:
             self.show_error(str(exc))
             return
         token = self.analysis_id
-        known_song, profiles, candidates = self.song, self.active_profiles(), self.profiles
+        known_song, profiles = self.song, self.active_profiles()
         self.pending_analysis = True
         self.pending_path = path
         self.refresh_controls()
@@ -780,19 +808,12 @@ class App:
                 used = tuple(replace(p, enabled=p.enabled and p.id in settings.motors) for p in profiles)
                 arrangement = arrange(song, used, options)
                 window, peak, usage, rows = summarize(song, arrangement, settings.rate)
-                comparison = []
-                if compare:
-                    for count in range(1, 5):
-                        virtual = tuple(replace(p, enabled=p.id <= count) for p in candidates)
-                        result = arrange(song, virtual, options)
-                        _, virtual_peak, _, _ = summarize(song, result, settings.rate)
-                        comparison.append((count, result.counts.adopted, virtual_peak))
                 lanes = {p.id: Timeline([tone for tone in arrangement.tones if tone.motor == p.id],
                                         lambda tone: tone.end_us) for p in used}
                 dropped = [n for n in song.notes if arrangement.outcomes.get(n.id) not in ("adopted", "folded")]
                 original = (Timeline(song.notes, lambda n: n.end_us), Timeline(dropped, lambda n: n.end_us))
                 self.results.put((token, (path, song, song_info(song) if path else None, arrangement, used, settings.rate, lanes,
-                                          original, (window, peak, usage, rows, comparison), autoplay), None))
+                                          original, (window, peak, usage, rows, []), autoplay), None))
             except (OSError, ValueError, TypeError) as exc:
                 self.results.put((token, None, str(exc)))
 
@@ -822,14 +843,14 @@ class App:
         self.song_stats.set(details + "\n" + counts)
         self.seek_bar.configure(to=max(0.001, song.duration_us / 1e6))
         self.timeline_lanes, self.original_roll, self.comparison = lanes, original, report
-        window, peak, usage, rows, comparison = report
+        window, peak, usage, rows, _ = report
         percent = lambda n: f"{100 * n / max(1, stats.original):.1f}%"
         motor_use = " · ".join(f"M{p.id} {100 * usage.get(p.id, 0) / window.total_ms:.1f}%" for p in profiles)
-        self.analysis_summary.set(
+        self.analysis_base = (
             f"{counts}\n採用率 {percent(stats.adopted)} · 削減率 {percent(stats.polyphony)}（分母は元音符数）"
             f"\n長音打ち切り {window.truncated}区間 · 最大 {peak}音 · 演奏 {timecode(window.total_ms * 1000)}"
-            f"\n発音時間率  {motor_use}" + ("\n仮想比較  " + " · ".join(
-                f"{n}台 {adopted}音採用 / 最大{voices}声" for n, adopted, voices in comparison) if comparison else ""))
+            f"\n発音時間率  {motor_use}")
+        self.analysis_summary.set(self.analysis_base)
         self.track_table.delete(*self.track_table.get_children())
         for row in rows:
             self.track_table.insert("", "end", values=row)
@@ -986,12 +1007,23 @@ class App:
                 if not source.is_file():
                     raise ValueError("設定ファイルが見つかりません。")
                 imported = load_profiles(source)
+                legacy = load_player_settings(source)
+                defaults = None
+                if legacy:
+                    # Old player settings stored TRACK routes as named fields.
+                    defaults = SongSettings.from_json({**legacy, "routes": [
+                        (entry["motor"], entry.get("track"), entry.get("channel"))
+                        for entry in legacy.get("routes", [])
+                    ]})
                 if self.profile_path.is_file():
                     backup = self.profile_path.with_name(self.profile_path.name + f".before-import-{stamp()}")
                     atomic_write(backup, self.profile_path.read_bytes())
                 enabled = {p.id for p in self.profiles if p.enabled}
+                if defaults:
+                    self.restore_song_settings(defaults)
+                    self.new_song_defaults = defaults
                 self.save_settings(tuple(replace(p, enabled=p.id in enabled) for p in imported if p.id <= 4))
-            except (OSError, ValueError, TypeError) as exc:
+            except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
                 self.show_error(str(exc))
 
     def apply_settings(self):
@@ -1299,6 +1331,18 @@ class App:
                                             f"PWM 設定 {reading.actual_hz:.3f} Hz")
                     self.rate_button.configure(state="normal")
         self.library_panel.poll()
+        try:
+            token, comparison, error = self.compare_results.get_nowait()
+        except Empty:
+            pass
+        else:
+            if token == self.analysis_id and self.comparison:
+                if error:
+                    self.show_error(error)
+                else:
+                    self.comparison = (*self.comparison[:4], comparison)
+                    self.analysis_summary.set(self.analysis_base + "\n仮想比較（M4を含む）  " + " · ".join(
+                        f"{n}台 {adopted}音採用 / 最大{voices}声" for n, adopted, voices in comparison))
         while True:
             try:
                 token, result, error = self.results.get_nowait()

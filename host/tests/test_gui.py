@@ -21,11 +21,8 @@ def pump(root, predicate):
 
 
 @pytest.fixture
-def gui(tmp_path):
-    try:
-        root = tk.Tk()
-    except tk.TclError as error:
-        pytest.skip(f"Tk display unavailable: {error}")
+def gui(tmp_path, tk_display):
+    root = tk.Toplevel(tk_display)
     root.withdraw()
     apps = []
 
@@ -39,7 +36,7 @@ def gui(tmp_path):
     for app in apps:
         app.close()
         assert app.worker.closed.wait(2)
-    root.update()
+    tk_display.update()
 
 
 def test_gui_loads_sample_and_controls_preview_with_no_serial(gui):

@@ -1,30 +1,32 @@
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import mido
 
 from motor_sound import gui as screen
 from motor_sound.library import inspect_song
+from motor_sound.profiles import default_profiles, load_profiles, save_profiles
 from test_gui import gui, pump
 
 
-def song(path, pitch):
+def song(path, pitch, length=150):
     midi = mido.MidiFile(type=0)
     track = midi.add_track()
     track.extend([mido.Message("note_on", note=pitch, velocity=90),
-                  mido.Message("note_off", note=pitch, time=150)])
+                  mido.Message("note_off", note=pitch, time=length)])
     midi.save(path)
     return path
 
 
-def prepare(gui, tmp_path):
+def prepare(gui, tmp_path, first_length=150):
     root, new = gui
 
     def forbidden(*_):
         raise AssertionError("Preview queried serial")
 
     app = new(True, connector=forbidden, ports=lambda: [])
-    first = app.library.register(*inspect_song(song(tmp_path / "一曲目.mid", 60)))
+    first = app.library.register(*inspect_song(song(tmp_path / "一曲目.mid", 60, first_length)))
     second = app.library.register(*inspect_song(song(tmp_path / "二曲目.mid", 64)))
     return root, app, first, second
 
@@ -81,7 +83,7 @@ def test_song_settings_do_not_activate_disabled_live_motor(gui, tmp_path):
 
 
 def test_communication_error_ends_playlist(gui, tmp_path):
-    root, app, first, second = prepare(gui, tmp_path)
+    root, app, first, second = prepare(gui, tmp_path, first_length=2000)
     app.loop.set(True)
     app.start_playlist((first, second))
     pump(root, lambda: app.frame.state == "playing")
@@ -90,3 +92,34 @@ def test_communication_error_ends_playlist(gui, tmp_path):
     app.worker.emit("error", "模擬切断")
     pump(root, lambda: app.queue_token is None and app.frame.state == "idle")
     assert second not in app.library.data["recent"]
+
+
+def test_offline_comparison_does_not_issue_worker_jobs(gui, tmp_path, monkeypatch):
+    root, app, first, _ = prepare(gui, tmp_path)
+    app.load(app.library.path_for(first))
+    pump(root, lambda: app.ready)
+    commands = []
+    original = app.worker.submit
+    def record(job, *args):
+        commands.append(job)
+        return original(job, *args)
+    monkeypatch.setattr(app.worker, "submit", record)
+    app.compare_configurations()
+    pump(root, lambda: bool(app.comparison[-1]))
+    assert not commands
+    assert [n for n, _, _ in app.comparison[-1]] == [1, 2, 3, 4]
+
+
+def test_old_profile_import_preserves_source_and_m4_lock(gui, tmp_path, monkeypatch):
+    _, app, _, _ = prepare(gui, tmp_path)
+    source = tmp_path / "以前のモーター.json"
+    first, second, _, _ = default_profiles()
+    save_profiles((replace(first, name="既存の旋律"), second), source,
+                  settings={"mode": "TRACK", "routes": [{"motor": 1, "track": 2, "channel": None}]})
+    original = source.read_bytes()
+    monkeypatch.setattr(screen.filedialog, "askopenfilename", lambda **_: str(source))
+    app.import_profiles()
+    assert source.read_bytes() == original
+    assert load_profiles(app.profile_path)[0].name == "既存の旋律"
+    assert app.new_song_defaults.mode == "TRACK" and app.route_fields[1][0].get() == "2"
+    assert 4 not in app.live_enabled

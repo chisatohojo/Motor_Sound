@@ -1,8 +1,10 @@
 # Motor_Sound
 
+**Motor_Sound Player 0.4.0** は Windows x64 用ポータブル版と VS Code の開発タスクで利用できます。ライブラリ、プレイリスト、曲別設定、編曲分析を追加しました。[配布版の使い方](docs/PORTABLE.md) · [アプリの実機確認](docs/PHASE4B_TESTS.md)
+
 Pico 2 と A4988 最大4台でステッピングモーターを駆動する、Floppotron 風の機械式楽器です。Windows の **Motor_Sound Player** は FW 0.2.0 の2ch と FW 0.3.0 の4ch に対応します。Pico は先行バッファと独立した PWM スライスで STEP を生成します。
 
-Phase 1 の実機試験はユーザー確認で **12/12 PASS**、FW 0.2.0 は P14 再試験を含め **16/16 PASS**。FW 0.3.0 の4台実機試験は Phase 5B で実施します。[FW 0.2.0 の実機結果](docs/PHASE4A1_RESULTS.md) · [Phase 5B 試験手順](docs/PHASE5B_TESTS.md)
+Phase 1 は **12/12 PASS**、FW 0.2.0 は **16/16 PASS**。FW 0.3.0 は **19/20 PASS** で、M4 の異音による Q08 を再確認予定です。現行運用は M1〜M3 の3台です。[Phase 5B 実機結果](docs/PHASE5B_RESULTS.md)
 
 ## セットアップ・ビルド・テスト
 

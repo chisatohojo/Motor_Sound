@@ -54,8 +54,11 @@
 - FW 0.3.0 の Release 成果物は `artifacts/Motor_Sound.uf2`、`Motor_Sound.elf`、`Motor_Sound.map`。旧成果物と SHA-256 一覧は `artifacts/fw-0.2.0-15840b7/`、GUI 画像は `artifacts/gui-phase5a-four-voice.png`。
 - [Phase 5B 試験手順](PHASE5B_TESTS.md) と [GPIO 配線表](HARDWARE.md) を整備した。4台実機試験、M3・M4 の電流定格・VREF・相配線・発音評価、波形・同期差・USB 転送余裕・温度は未確認。
 
-## Phase 5B 暫定完了・Phase 4B 開始
+## 2026-12-13 Phase 5B 暫定完了・Phase 4B ソフトウェア検証完了
 
 - ユーザー実機試験は 19/20 PASS、Q08 は FAIL。M4 は交換待ちで、現行運用は M1〜M3。[Phase 5B 実機結果](PHASE5B_RESULTS.md)
-- ローカルライブラリ、プレイリスト、曲別設定、オフライン分析を実装した。元プロファイルを自動上書きせず、運用選択はライブラリに保存する。
-- Phase 4B の残作業は Windows 配布ビルド、統合試験と画面確認、公開。FW 0.3.0 を使用する。
+- 5画面の GUI、ローカルライブラリ、明示開始の連続演奏、曲別設定、仮想1〜4台の比較と CSV、ピアノロールの元音符比較を実装した。元プロファイルは保全し、運用選択はライブラリに保存する。[操作マニュアル](PLAYER.md)
+- `scripts/test.ps1` は C++ 22/22、Python 100/100 PASS。Tk 画面、無出力プレビュー、模擬切断・STOP、連続演奏キャンセル、設定移行と旧2ch 互換を含む。Pico 2 Release ビルドを確認した。FW 0.3.0 の UF2 は従来と同じ SHA-256 `46896f4cc66016925b3a97a26ffa3cc983748912bfa4a5c44d493752903d07c7` で、再書き込みは不要。
+- Windows x64 版 0.4.0 の exe と ZIP を `dist/releases/v0.4.0/` に生成し、ZIP は `dist/latest/` にも配置した。ZIP は 9,970,079 バイト、SHA-256 `33d84a91ad5e4c8e99f9da60b568cf76132c6e2e92d282bd13ec9f2994212d35`。日本語パスへの展開、同梱13曲、外部 Python を PATH から外した状態での起動・3声プレビュー、メモ再読み込み、COM 一覧と模擬接続エラーを確認した。[配布手順](PORTABLE.md)
+- 画面記録は `artifacts/gui-phase4b-player.png` と `artifacts/gui-phase4b-arrangement.png`。Windows 配布物、画面記録、試験ログはローカルに保管する。
+- 残作業は [Phase 4B 実機確認 B01〜B11](PHASE4B_TESTS.md)、開発環境と独立した Windows PC での起動確認、M4 交換後の Q08 と4台演奏の再確認。STEP 波形、同期差、転送余裕、温度、音響周波数の定量測定も未実施。
