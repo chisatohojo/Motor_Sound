@@ -26,7 +26,7 @@ VS Code の **Motor_Sound: GUI Preview** を開き、**サンプルを選択 →
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/gui.ps1 --preview --midi samples/04_original.mid
 ```
 
-4声を試すにはプレビューで M3・M4 の **有効** をオンにして **09 四重奏** を再生します。既存8曲に四重奏、4音和音、5〜8音の和音、高密度4声、モーター別音域の5曲を追加しています。[サンプル MIDI](samples/) · [GUI 操作マニュアル](docs/PLAYER.md)
+同梱13曲のうち **09 四重奏** で3声をプレビューできます。4声を試す場合はプレビューの M4 の **有効** をオンにします。ほかに4音和音、5〜8音の和音、高密度4声、モーター別音域などを収録しています。[サンプル MIDI](samples/) · [GUI 操作マニュアル](docs/PLAYER.md)
 
 ## 書き込みと初回確認
 

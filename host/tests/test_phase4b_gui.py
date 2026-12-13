@@ -3,6 +3,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import mido
+import pytest
 
 from motor_sound import gui as screen
 from motor_sound.library import inspect_song
@@ -29,6 +30,18 @@ def prepare(gui, tmp_path, first_length=150):
     first = app.library.register(*inspect_song(song(tmp_path / "一曲目.mid", 60, first_length)))
     second = app.library.register(*inspect_song(song(tmp_path / "二曲目.mid", 64)))
     return root, app, first, second
+
+
+@pytest.mark.parametrize(("width", "height", "compact"), [(1300, 685, True), (1790, 970, False)])
+def test_transport_and_roll_fit_window(gui, tmp_path, width, height, compact):
+    root, app, first, _ = prepare(gui, tmp_path)
+    root.geometry(f"{width}x{height}+0+0")
+    root.deiconify()
+    app.load(app.library.path_for(first))
+    pump(root, lambda: app.ready and app.roll.winfo_height() > 90)
+    assert app.compact is compact
+    assert app.play_button.winfo_viewable() and app.seek_bar.winfo_viewable()
+    assert app.roll.winfo_rooty() + app.roll.winfo_height() <= root.winfo_rooty() + root.winfo_height()
 
 
 def test_playlist_advances_and_finishes_idle(gui, tmp_path):
