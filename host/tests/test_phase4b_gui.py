@@ -46,7 +46,7 @@ def test_transport_and_roll_fit_window(gui, tmp_path, width, height, compact):
 
 def test_playlist_advances_and_finishes_idle(gui, tmp_path):
     root, app, first, second = prepare(gui, tmp_path)
-    assert len(app.tabs.tabs()) == 5
+    assert len(app.tabs.tabs()) == 6
     app.start_playlist((first, second))
     pump(root, lambda: app.queue_token is None and app.song_key == second)
     assert app.library.data["recent"][:2] == [second, first]

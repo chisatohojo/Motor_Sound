@@ -55,16 +55,18 @@ def endpoints():
 
 
 @contextmanager
-def loopback(index, hop_ms, receive):
+def loopback(selection, hop_ms, receive):
     """Open only a WASAPI loopback endpoint and send PCM from its callback."""
     api = _backend()
     try:
         with api.PyAudio() as audio:
-            info = (audio.get_default_wasapi_loopback() if index is None
-                    else audio.get_device_info_by_index(index))
+            info = (audio.get_default_wasapi_loopback() if selection is None
+                    else audio.get_device_info_by_index(selection.index))
             device = _endpoint(info)
             if not info.get("isLoopbackDevice") or not device.channels or not device.rate:
                 raise AudioError("WASAPI の再生デバイスを選び直してください。")
+            if selection is not None and selection != device:
+                raise AudioError("再生デバイスが変わりました。再検索してください。")
             sequence = 0
 
             def callback(pcm, frames, stamps, flags):

@@ -15,6 +15,7 @@ from tkinter import filedialog, ttk
 
 from .arrangement import MODES, Assignment, Route, arrange
 from .analysis import Timeline, summarize
+from .audio_ui import AudioPanel
 from .diagnostics import EXPANSION_TEST_IDS, RATINGS, TEST_IDS
 from .midi import read_midi
 from .library import APP_VERSION, DATA, PORTABLE, SAMPLE_DIR, Library, SongSettings, atomic_write, song_info
@@ -247,6 +248,8 @@ class App:
         self.tabs.add(self.arrange_tab, text="編曲・トラック割り当て")
         self.tabs.add(motor_tab, text="モーター設定・スイープ")
         self.tabs.add(self.diagnostics, text="診断・ログ")
+        audio_tab = ttk.Frame(self.tabs, padding=8)
+        self.tabs.add(audio_tab, text="リアルタイム音声")
         self.motors = self.scroll_page(motor_tab)
         ttk.Label(shell, textvariable=self.error, style="Error.TLabel").pack(fill="x", pady=(5, 0))
         self.build_home()
@@ -258,6 +261,7 @@ class App:
         except ValueError:
             self.new_song_defaults = SongSettings()
         self.library_panel = LibraryPanel(self, self.library_tab)
+        self.audio_panel = AudioPanel(self, audio_tab, COLORS)
         self.change_mode()
         if profile_error:
             self.show_error(profile_error)
@@ -407,7 +411,7 @@ class App:
             ttk.Checkbutton(toggles, text="有効", variable=enabled,
                             command=lambda i=profile.id, v=enabled: self.toggle_motor(i, v.get())).pack(anchor="w")
             ttk.Checkbutton(toggles, text="ミュート", variable=self.mutes[profile.id],
-                            command=self.rebuild_arrangement).pack(anchor="w")
+                            command=self.change_mute).pack(anchor="w")
             ttk.Label(card, textvariable=var, justify="left",
                       style="TLabel" if profile.enabled else "Muted.TLabel").pack(side="left", anchor="w")
             self.motor_cards[profile.id] = var
@@ -424,11 +428,18 @@ class App:
             card.grid(row=i // columns, column=i % columns, padx=(0, 6), pady=(0, 3), sticky="nsew")
 
     def toggle_motor(self, motor, value):
+        if self.audio_panel.busy:
+            self.stop()
         self.profiles = tuple(replace(p, enabled=value) if p.id == motor else p for p in self.profiles)
         self.persist_enabled()
         if self.profile().id == motor:
             self.enabled.set(value)
         self.rebuild_motor_cards()
+        self.rebuild_arrangement()
+
+    def change_mute(self):
+        if self.audio_panel.busy:
+            self.stop()
         self.rebuild_arrangement()
 
     def build_settings(self):
@@ -681,6 +692,8 @@ class App:
         self.worker.submit("connect", port)
 
     def change_mode(self):
+        if self.audio_panel.busy:
+            self.audio_panel.stop("プレビュー設定の変更により停止")
         preview = self.preview.get()
         enabled = self.preview_enabled if preview else self.live_enabled
         self.profiles = tuple(replace(p, enabled=p.id in enabled) for p in self.profiles)
@@ -776,6 +789,10 @@ class App:
             self.request_analysis(self.pending_path, restore=False)
 
     def request_analysis(self, path, *, autoplay=None, restore=True):
+        if self.audio_panel.busy:
+            if restore:
+                self.show_error("MIDI を開く前にリアルタイム音声を STOP してください。")
+            return
         self.worker.submit("stop")
         self.finish_sweep("曲の編曲により停止")
         self.recency_key = None
@@ -873,6 +890,8 @@ class App:
             self.submit_play(self.queue_token)
 
     def submit_play(self, token):
+        if self.audio_panel.busy:
+            return
         self.recency_key = self.song_key
         self.worker.submit("play", token)
 
@@ -880,7 +899,7 @@ class App:
         self.worker.submit("loop", self.loop.get() and self.queue_token is None)
 
     def start_playlist(self, keys):
-        if not keys or self.diagnostic_running or not (self.preview.get() or self.connected):
+        if self.audio_panel.busy or not keys or self.diagnostic_running or not (self.preview.get() or self.connected):
             self.show_error("曲を登録し、プレビューか実機接続を選んでください。")
             return
         self.stop()
@@ -916,12 +935,17 @@ class App:
             self.load(self.library.path_for(keys[index]))
 
     def stop(self):
+        if self.audio_panel.busy:
+            self.audio_panel.stop()
         self.cancel_playlist()
         self.recency_key = None
         self.worker.submit("stop")
         self.finish_sweep("ユーザーによる停止")
+        self.refresh_controls()
 
     def disconnect(self):
+        if self.audio_panel.busy:
+            self.audio_panel.stop("USB 切断により停止")
         self.cancel_playlist()
         self.worker.submit("disconnect")
         self.finish_sweep("切断により停止")
@@ -938,10 +962,11 @@ class App:
         self.worker.submit("speed", round(self.speed.get()))
 
     def refresh_controls(self):
+        audio_busy = self.audio_panel.busy
         playable = (self.ready and not self.pending_analysis and not self.diagnostic_running
-                    and (self.preview.get() or self.connected))
+                    and not audio_busy and (self.preview.get() or self.connected))
         self.play_button.configure(state="normal" if playable else "disabled")
-        live = self.connected and not self.preview.get() and not self.diagnostic_running
+        live = self.connected and not self.preview.get() and not self.diagnostic_running and not audio_busy
         self.test_button.configure(state="normal" if live else "disabled")
         for button in self.scan_buttons:
             button.configure(state="normal" if live else "disabled")
@@ -965,6 +990,8 @@ class App:
         self.measured.set(f"観察済み {measured} 点" if profile.evaluated else "未評価のプロファイル")
 
     def save_settings(self, profiles):
+        if self.audio_panel.busy:
+            self.stop()
         options = self.options()
         routes = []
         for motor, (track, channel) in self.route_fields.items():
@@ -1300,14 +1327,26 @@ class App:
                     self.connection.set("シリアル無効" if self.preview.get() else "未接続")
                     if not self.preview.get():
                         self.cancel_playlist()
+                        if self.audio_panel.busy and self.audio_panel.armed:
+                            self.audio_panel.stop("USB 切断により停止")
                 self.refresh_controls()
             elif kind == "log":
                 self.append_log(data)
             elif kind == "error":
+                if self.audio_panel.busy and self.audio_panel.armed:
+                    self.audio_panel.stop(data)
                 self.cancel_playlist()
                 self.recency_key = None
                 self.error.set(data)
                 self.finish_sweep(f"スイープ異常 · {data}")
+            elif kind == "realtime":
+                source, state = data
+                if self.audio_panel.session is source:
+                    if state is None:
+                        self.audio_panel.stop("リアルタイム演奏を停止しました。")
+                    else:
+                        self.audio_panel.status.set(state)
+                    self.refresh_controls()
             elif kind == "diagnostic":
                 append_text(self.diagnostic_box, data)
             elif kind == "operation":
@@ -1331,6 +1370,7 @@ class App:
                                             f"PWM 設定 {reading.actual_hz:.3f} Hz")
                     self.rate_button.configure(state="normal")
         self.library_panel.poll()
+        self.audio_panel.poll()
         try:
             token, comparison, error = self.compare_results.get_nowait()
         except Empty:
@@ -1365,6 +1405,7 @@ class App:
     def close(self):
         if not self.closing:
             self.closing = True
+            self.audio_panel.stop()
             self.worker.submit("close")
             self.analysis.shutdown(wait=False, cancel_futures=True)
             self.library_scan.shutdown(wait=False, cancel_futures=True)
