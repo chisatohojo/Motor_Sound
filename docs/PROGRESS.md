@@ -62,3 +62,7 @@
 - Windows x64 版 0.4.0 の exe と ZIP を `dist/releases/v0.4.0/` に生成し、ZIP は `dist/latest/` にも配置した。ZIP は 9,970,131 バイト、SHA-256 `a4dd0199ad1ca9b58a65697da47e0c643b2f9fd809cfefcb6fc1573879944614`。日本語パスへの展開、同梱13曲、外部 Python を PATH から外した状態での起動・3声プレビュー、メモ再読み込み、COM 一覧と模擬接続エラーを確認した。[配布手順](PORTABLE.md)
 - 画面記録は `artifacts/gui-phase4b-player.png` と `artifacts/gui-phase4b-arrangement.png`。Windows 配布物、画面記録、試験ログはローカルに保管する。
 - ユーザーによる [Phase 4B 実機確認](PHASE4B_TESTS.md) は B01〜B11 の11/11 PASS。この範囲の不合格・部分確認・未確認は0件。M4 交換後の Q08 と4台演奏の再確認、STEP 波形、同期差、転送余裕、温度、音響周波数の定量測定は残件。
+
+## Phase 4C
+
+- WASAPI Loopback 入力を実装。解析、出力制御、GUI、配布検証を順次行う。
