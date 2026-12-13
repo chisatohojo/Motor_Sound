@@ -53,3 +53,8 @@
 - 4ch STATUS の実例は LF 込み751バイト。1535バイトの上限と、出力バッファが1バイト不足する場合の拒否を検証した。Windows ネイティブで PWM 計算10,000件の平均は約19 µs/件。Pico での計算・USB の実時間は未測定のため、リングを128件のままとした。
 - FW 0.3.0 の Release 成果物は `artifacts/Motor_Sound.uf2`、`Motor_Sound.elf`、`Motor_Sound.map`。旧成果物と SHA-256 一覧は `artifacts/fw-0.2.0-15840b7/`、GUI 画像は `artifacts/gui-phase5a-four-voice.png`。
 - [Phase 5B 試験手順](PHASE5B_TESTS.md) と [GPIO 配線表](HARDWARE.md) を整備した。4台実機試験、M3・M4 の電流定格・VREF・相配線・発音評価、波形・同期差・USB 転送余裕・温度は未確認。
+
+## Phase 5B 暫定完了・Phase 4B 開始
+
+- ユーザー実機試験は 19/20 PASS、Q08 は FAIL。M4 は交換待ちで、現行運用は M1〜M3。[Phase 5B 実機結果](PHASE5B_RESULTS.md)
+- Phase 4B の残作業はプレーヤー、ライブラリ、楽曲別設定、編曲分析、Windows 配布ビルドと検証。FW 0.3.0 を使用する。
