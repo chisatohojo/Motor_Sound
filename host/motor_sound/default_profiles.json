@@ -1,7 +1,9 @@
 {
   "schema": 1,
   "motors": [
-    {"id": 1, "name": "Motor 1", "role": "melody", "evaluated": false},
-    {"id": 2, "name": "Motor 2", "role": "accompaniment", "evaluated": false}
+    {"id": 1, "name": "Motor 1", "model": "NEMA17", "role": "melody", "recommended_min_hz": 250, "recommended_max_hz": 1000},
+    {"id": 2, "name": "Motor 2", "model": "NEMA17", "role": "accompaniment", "recommended_min_hz": 250, "recommended_max_hz": 1000},
+    {"id": 3, "name": "Motor 3", "model": "OUKEDA 8HY2001-10", "role": "countermelody", "enabled": false},
+    {"id": 4, "name": "Motor 4", "model": "OUKEDA 8HY2001-10", "role": "bass", "enabled": false}
   ]
 }

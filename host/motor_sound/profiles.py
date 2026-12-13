@@ -11,6 +11,7 @@ from .diagnostics import RATINGS
 
 MIN_HZ, MAX_HZ = 50, 1000
 MAX_NOTE_MS = 5000
+ROLES = ("melody", "countermelody", "accompaniment", "bass", "any")
 PROFILE_PATH = Path("config/motor_profiles.local.json")
 NOTE_NAMES = ("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B")
 
@@ -43,6 +44,7 @@ class MotorProfile:
     avoid_hz: tuple[tuple[float, float], ...] = ()
     evaluated: bool = False
     observations: tuple[tuple[float, str], ...] = ()
+    model: str = ""
 
     def __post_init__(self):
         if (
@@ -57,7 +59,7 @@ class MotorProfile:
                 self.min_note, self.max_note, self.octave_shift, self.direction, self.min_ms, self.max_ms
             ))
             or not 0 <= self.min_note <= self.max_note <= 127 or not -10 <= self.octave_shift <= 10
-            or self.role not in ("melody", "accompaniment", "any")
+            or self.role not in ROLES or not isinstance(self.model, str)
             or self.direction not in (0, 1) or not 1 <= self.min_ms <= self.max_ms <= MAX_NOTE_MS
         ):
             raise ValueError("モータープロファイルの値が範囲外です。")
@@ -104,24 +106,36 @@ def source_shift(profile: MotorProfile, counts: dict[int, int]) -> int:
     return min(range(-10, 11), key=rank)
 
 
+def expanded_profiles(profiles: tuple[MotorProfile, ...]) -> tuple[MotorProfile, ...]:
+    defaults = _parse_profiles(files("motor_sound").joinpath("default_profiles.json").read_text(encoding="utf-8"))
+    result = {profile.id: profile for profile in defaults}
+    result.update((profile.id, profile) for profile in profiles)
+    return tuple(result[index] for index in sorted(result))
+
+
+def _parse_profiles(content):
+    data = json.loads(content)
+    if data["schema"] != 1:
+        raise ValueError
+    profiles = []
+    for entry in data["motors"]:
+        for key in ("avoid_hz", "observations"):
+            if key in entry:
+                entry[key] = tuple(tuple(item) for item in entry[key])
+        profiles.append(MotorProfile(**entry))
+    if not profiles or len({profile.id for profile in profiles}) != len(profiles):
+        raise ValueError
+    return tuple(sorted(profiles, key=lambda profile: profile.id))
+
+
 def load_profiles(path: Path = PROFILE_PATH) -> tuple[MotorProfile, ...]:
     try:
         content = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         content = files("motor_sound").joinpath("default_profiles.json").read_text(encoding="utf-8")
     try:
-        data = json.loads(content)
-        if data["schema"] != 1:
-            raise ValueError
-        profiles = []
-        for entry in data["motors"]:
-            for key in ("avoid_hz", "observations"):
-                if key in entry:
-                    entry[key] = tuple(tuple(item) for item in entry[key])
-            profiles.append(MotorProfile(**entry))
-        if not profiles or len({profile.id for profile in profiles}) != len(profiles):
-            raise ValueError
-        return tuple(sorted(profiles, key=lambda profile: profile.id))
+        profiles = _parse_profiles(content)
+        return expanded_profiles(profiles)
     except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"モータープロファイルを読めません ({path})。") from exc
 
@@ -139,6 +153,14 @@ def save_profiles(profiles: tuple[MotorProfile, ...], path: Path = PROFILE_PATH,
     payload = {"schema": 1, "motors": [asdict(profile) for profile in profiles]}
     if settings is not None:
         payload["player"] = settings
+    if any(profile.id > 2 for profile in profiles) and path.is_file():
+        original = path.read_bytes()
+        if all(profile.id <= 2 for profile in _parse_profiles(original)):
+            try:
+                with path.with_name(path.name + ".phase4a.bak").open("xb") as backup:
+                    backup.write(original)
+            except FileExistsError:
+                pass
     with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n", dir=path.parent,
                                      prefix=path.name + ".", delete=False) as stream:
         temporary = Path(stream.name)

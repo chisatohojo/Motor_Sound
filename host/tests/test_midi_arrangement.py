@@ -82,7 +82,7 @@ def test_high_low_keeps_motor_two_as_low_when_motor_one_muted():
 
 
 def test_octave_settings_and_unplayable_profile():
-    first, second = load_profiles()
+    first, second = load_profiles()[:2]
     assert fold(first, 48) == (60, midi_hz(60))
     assert fold(first, 95) == (83, midi_hz(83))
     assert fold(replace(first, octave_shift=1), 69)[0] == 81
@@ -117,7 +117,7 @@ def test_invalid_supported_and_unsupported_midi(tmp_path):
 
 
 def test_profiles_and_observations(tmp_path):
-    first, second = load_profiles()
+    first, second = load_profiles()[:2]
     path = tmp_path / "sweep.csv"
     path.write_text("channel,requested_hz,rating\n1,262,正常発音\n1,294,正常発音\n"
                     "1,330,ガタつき\n1,349,未評価\n2,440,正常発音\n", encoding="utf-8")
@@ -128,6 +128,6 @@ def test_profiles_and_observations(tmp_path):
     assert not apply_observations(first, ((350, "未評価"),)).evaluated
     path = tmp_path / "profiles.json"
     save_profiles((result, second), path)
-    assert load_profiles(path) == (result, second)
+    assert load_profiles(path)[:2] == (result, second)
     assert sweep_points(50, 100, 25) == (50, 75, 100)
     assert len(sweep_points(440, 880, None)) == 13

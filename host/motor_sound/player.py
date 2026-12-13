@@ -214,7 +214,7 @@ class Player:
         if not preview and (self.device is None or self.caps is None):
             raise DeviceError("MIDI 対応 Pico を接続するか、プレビューを選択してください。")
         self.window = Window(self.content, self.duration_us, self.position_us, self.rate,
-                             Capability() if preview else self.caps)
+                             Capability(channels=4) if preview else self.caps)
         if preview:
             self.epoch = self.clock()
             self.state = "playing"

@@ -25,6 +25,7 @@ class Assignment:
     routes: tuple[Route, ...] = ()
     solo: int = 1
     muted: frozenset[int] = frozenset()
+    high_order: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -56,6 +57,46 @@ class Arrangement:
     counts: Counts
 
 
+def match_voices(motors, active, choices, playing, options, voice_pitch, voice_count):
+    # Preserve ongoing voices; match free motors using ranked candidates and augmenting paths.
+    used = {(note.track, note.channel, note.number) for note in playing.values()}
+    ranks = {role: i for i, role in enumerate(("melody", "countermelody", "accompaniment", "bass"))}
+    voices = sorted(voice_pitch, key=lambda key: (-voice_pitch[key], -voice_count[key], key))
+    voice_position = {key: i / max(1, len(voices) - 1) for i, key in enumerate(voices)}
+    candidates = {}
+    for index, motor in enumerate(motors):
+        target = ranks.get(motor.role, index) / 3
+        def rank(note):
+            source = note.track, note.channel
+            if options.mode == "AUTO":
+                return (abs(voice_position[source] - target), -voice_count[source],
+                        (note.number if target >= 2 / 3 else -note.number), -note.velocity, note.id)
+            low = options.mode == "HIGH / LOW" and len(motors) == 2 and index == 1
+            return (note.number if low else -note.number, -note.velocity, note.id)
+
+        options_for_motor = sorted((note for note in active.values() if (motor.id, note.id) in choices), key=rank)
+        candidates[motor.id] = [(key, note) for note in options_for_motor
+                                if (key := (note.track, note.channel, note.number)) not in used]
+    owners = {}
+    selected = {}
+
+    def place(motor, visited):
+        for occupied in (False, True):
+            for key, note in candidates[motor]:
+                owner = owners.get(key)
+                if key in visited or (owner is not None) != occupied:
+                    continue
+                visited.add(key)
+                if owner is None or place(owner, visited):
+                    owners[key], selected[motor] = motor, note
+                    return True
+        return False
+
+    for motor in motors:
+        place(motor.id, set())
+    return selected
+
+
 def arrange(song: Song, profiles: tuple[MotorProfile, ...], options: Assignment = Assignment()) -> Arrangement:
     if options.mode not in MODES:
         raise ValueError("割り当てモードが不正です。")
@@ -64,6 +105,11 @@ def arrange(song: Song, profiles: tuple[MotorProfile, ...], options: Assignment 
                              and profile.id not in options.muted
                              and (options.mode != "SOLO" or profile.id == options.solo)),
                             key=lambda profile: profile.id))
+    order = {motor: index for index, motor in enumerate(options.high_order)}
+    use_matching = len(profiles) > 2 or any(profile.id > 2 for profile in profiles) or (
+        options.mode == "HIGH / LOW" and bool(order))
+    if options.mode == "HIGH / LOW" and order:
+        profiles = tuple(sorted(profiles, key=lambda p: (order.get(p.id, len(order)), p.id)))
     route = {entry.motor: entry for entry in options.routes}
     voices = defaultdict(Counter)
     for note in song.notes:
@@ -126,6 +172,10 @@ def arrange(song: Song, profiles: tuple[MotorProfile, ...], options: Assignment 
             playing = {}
         else:
             playing = {motor: note for motor, note in playing.items() if note.id in active}
+        if use_matching:
+            free = tuple(profile for profile in profiles if profile.id not in playing)
+            playing.update(match_voices(free, active, choices, playing, options, voice_pitch, voice_count))
+            continue
         taken = {note.id for note in playing.values()}
 
         def choose(profile, preferred_only):
