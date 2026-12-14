@@ -69,4 +69,8 @@
 - C++ 22/22、Python 136/136 PASS。Pico 2 Release ビルドは既存 UF2 と同じ SHA-256 `46896f4cc66016925b3a97a26ffa3cc983748912bfa4a5c44d493752903d07c7`。ローカルのモータープロファイルを保全した。
 - Windows の既定再生先で合成和音262・440・660 Hz を44.1 kHz・ステレオで取得し、75フレームで3音をすべて認識した。入力ブロック欠落は0。画面記録は `artifacts/gui-phase4c-realtime.png`。[ソフトウェア計測](PHASE4C_METRICS.md)
 - Windows x64 版 0.5.0 を `dist/releases/v0.5.0/` と `dist/latest/` に生成。ZIP は20,751,416バイト、SHA-256 `9ec2885adfab808a9a380d26f8827db0001cbd2075f03d4318806587114cbf9c`。日本語パスで外部 Python を PATH から外し、MIDI・音声プレビュー、WASAPI デバイス一覧、0.4.0 の `data/` からの移行を検証した。[ポータブル版](PORTABLE.md)
-- 実機モーターでの Phase 4C 試験、STEP 出力の実測と機械音までの遅延、別の Windows PC の検証は残件。M4 は交換まで無効。[Phase 4C 実機確認](PHASE4C_TESTS.md)
+- ユーザー実機試験 C01〜C08 は **8/8 PASS**。実曲は弦楽三重奏を含め聴き取ることが難しかった。演奏開始時の一時的な異常終了は追試で再現せず、直接原因は未特定。STEP 出力・機械音の定量評価は未実施。Phase 5B は19/20 PASS、M4 は交換まで無効。[Phase 4C 実機確認](PHASE4C_TESTS.md)
+
+## Phase 4D
+
+- 音楽としての再現品質を優先。元の MIDI・FFT 機能を保全し、採譜エンジンと異なる編成での評価から開始する。
