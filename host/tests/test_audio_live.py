@@ -158,6 +158,39 @@ def test_worker_stops_and_drops_late_audio(scenario):
         assert worker.closed.wait(2)
 
 
+def test_initial_status_error_is_historical_and_a_new_error_stops():
+    board = LiveDevice(monotonic)
+    board.failure = ("STOP", "RANGE")
+    worker = Worker(connector=lambda *_: board, ports=lambda: [])
+    input_source = source()
+    try:
+        worker.submit("connect", "MOCK")
+        wait_for(lambda: "CAPS" in board.commands)
+        profile = replace(default_profiles()[0], enabled=True)
+        worker.submit("realtime_start", input_source, (profile,))
+        wait_for(lambda: worker.realtime is not None)
+        wait_for(lambda: monotonic() > worker.realtime.armed_at)
+        for _ in range(75):
+            frame(input_source, monotonic(), 440)
+            assert not input_source.cancelled.is_set()
+            sleep(.01)
+        assert any(isinstance(command, tuple) for command in board.commands)
+        board.failure = ("STOP", "TX_OVERFLOW")
+        deadline = monotonic() + 1
+        while not input_source.cancelled.is_set():
+            assert monotonic() < deadline
+            frame(input_source, monotonic(), 440)
+            sleep(.01)
+        wait_for(lambda: board.commands.count("STOP") >= 2)
+        with worker.messages.mutex:
+            messages = list(worker.messages.queue)
+        assert any(kind == "realtime" and isinstance(data[1], tuple)
+                   and data[1][0] == "error" and "TX_OVERFLOW" in data[1][1] for kind, data in messages)
+    finally:
+        worker.submit("close")
+        assert worker.closed.wait(2)
+
+
 @pytest.mark.parametrize("event", ["disconnect", "stale", "stop"])
 def test_capture_thread_cancels_cleanly(event):
     running = Event()

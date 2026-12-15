@@ -15,6 +15,7 @@ from tkinter import filedialog, ttk
 
 from .arrangement import MODES, Assignment, Route, arrange
 from .analysis import Timeline, summarize
+from .ai_ui import AiPanel
 from .audio_ui import AudioPanel
 from .diagnostics import EXPANSION_TEST_IDS, RATINGS, TEST_IDS
 from .midi import read_midi
@@ -261,7 +262,14 @@ class App:
         except ValueError:
             self.new_song_defaults = SongSettings()
         self.library_panel = LibraryPanel(self, self.library_tab)
-        self.audio_panel = AudioPanel(self, audio_tab, COLORS)
+        self.audio_tabs = ttk.Notebook(audio_tab)
+        self.audio_tabs.pack(fill="both", expand=True)
+        fft_page, ai_page = (ttk.Frame(self.audio_tabs, padding=6) for _ in range(2))
+        self.audio_tabs.add(fft_page, text="FFT リアルタイム")
+        self.audio_tabs.add(ai_page, text="AI 遅延演奏 / OFFLINE")
+        self.audio_panel = AudioPanel(self, fft_page, COLORS)
+        self.ai_panel = AiPanel(self, ai_page, COLORS)
+        self.audio_tabs.bind("<<NotebookTabChanged>>", self.change_audio_tab)
         self.change_mode()
         if profile_error:
             self.show_error(profile_error)
@@ -428,7 +436,7 @@ class App:
             card.grid(row=i // columns, column=i % columns, padx=(0, 6), pady=(0, 3), sticky="nsew")
 
     def toggle_motor(self, motor, value):
-        if self.audio_panel.busy:
+        if self.audio_busy:
             self.stop()
         self.profiles = tuple(replace(p, enabled=value) if p.id == motor else p for p in self.profiles)
         self.persist_enabled()
@@ -438,7 +446,7 @@ class App:
         self.rebuild_arrangement()
 
     def change_mute(self):
-        if self.audio_panel.busy:
+        if self.audio_busy:
             self.stop()
         self.rebuild_arrangement()
 
@@ -694,6 +702,8 @@ class App:
     def change_mode(self):
         if self.audio_panel.busy:
             self.audio_panel.stop("プレビュー設定の変更により停止")
+        if self.ai_panel.busy:
+            self.ai_panel.stop("プレビュー設定の変更により停止")
         preview = self.preview.get()
         enabled = self.preview_enabled if preview else self.live_enabled
         self.profiles = tuple(replace(p, enabled=p.id in enabled) for p in self.profiles)
@@ -789,7 +799,7 @@ class App:
             self.request_analysis(self.pending_path, restore=False)
 
     def request_analysis(self, path, *, autoplay=None, restore=True):
-        if self.audio_panel.busy:
+        if self.audio_busy:
             if restore:
                 self.show_error("MIDI を開く前にリアルタイム音声を STOP してください。")
             return
@@ -890,7 +900,7 @@ class App:
             self.submit_play(self.queue_token)
 
     def submit_play(self, token):
-        if self.audio_panel.busy:
+        if self.audio_busy:
             return
         self.recency_key = self.song_key
         self.worker.submit("play", token)
@@ -899,7 +909,7 @@ class App:
         self.worker.submit("loop", self.loop.get() and self.queue_token is None)
 
     def start_playlist(self, keys):
-        if self.audio_panel.busy or not keys or self.diagnostic_running or not (self.preview.get() or self.connected):
+        if self.audio_busy or not keys or self.diagnostic_running or not (self.preview.get() or self.connected):
             self.show_error("曲を登録し、プレビューか実機接続を選んでください。")
             return
         self.stop()
@@ -937,6 +947,8 @@ class App:
     def stop(self):
         if self.audio_panel.busy:
             self.audio_panel.stop()
+        if self.ai_panel.busy:
+            self.ai_panel.stop()
         self.cancel_playlist()
         self.recency_key = None
         self.worker.submit("stop")
@@ -946,6 +958,8 @@ class App:
     def disconnect(self):
         if self.audio_panel.busy:
             self.audio_panel.stop("USB 切断により停止")
+        if self.ai_panel.busy:
+            self.ai_panel.stop("USB 切断により停止")
         self.cancel_playlist()
         self.worker.submit("disconnect")
         self.finish_sweep("切断により停止")
@@ -962,7 +976,7 @@ class App:
         self.worker.submit("speed", round(self.speed.get()))
 
     def refresh_controls(self):
-        audio_busy = self.audio_panel.busy
+        audio_busy = self.audio_busy
         playable = (self.ready and not self.pending_analysis and not self.diagnostic_running
                     and not audio_busy and (self.preview.get() or self.connected))
         self.play_button.configure(state="normal" if playable else "disabled")
@@ -971,6 +985,15 @@ class App:
         for button in self.scan_buttons:
             button.configure(state="normal" if live else "disabled")
         self.test.configure(state="disabled" if self.diagnostic_running else "readonly")
+
+    @property
+    def audio_busy(self):
+        return self.audio_panel.busy or self.ai_panel.busy
+
+    def change_audio_tab(self, _):
+        tab = self.audio_tabs.index(self.audio_tabs.select())
+        if (tab == 0 and self.ai_panel.busy) or (tab == 1 and self.audio_panel.busy):
+            self.stop()
 
     def profile(self):
         return next(profile for profile in self.profiles if profile.id == int(self.profile_id.get()))
@@ -990,7 +1013,7 @@ class App:
         self.measured.set(f"観察済み {measured} 点" if profile.evaluated else "未評価のプロファイル")
 
     def save_settings(self, profiles):
-        if self.audio_panel.busy:
+        if self.audio_busy:
             self.stop()
         options = self.options()
         routes = []
@@ -1329,23 +1352,32 @@ class App:
                         self.cancel_playlist()
                         if self.audio_panel.busy and self.audio_panel.armed:
                             self.audio_panel.stop("USB 切断により停止")
+                        if self.ai_panel.busy and self.ai_panel.armed:
+                            self.ai_panel.stop("USB 切断により停止")
                 self.refresh_controls()
             elif kind == "log":
                 self.append_log(data)
             elif kind == "error":
                 if self.audio_panel.busy and self.audio_panel.armed:
                     self.audio_panel.stop(data)
+                if self.ai_panel.busy and self.ai_panel.armed:
+                    self.ai_panel.stop(data)
                 self.cancel_playlist()
                 self.recency_key = None
                 self.error.set(data)
                 self.finish_sweep(f"スイープ異常 · {data}")
             elif kind == "realtime":
                 source, state = data
-                if self.audio_panel.session is source:
+                panel = (self.audio_panel if self.audio_panel.session is source else
+                         self.ai_panel if self.ai_panel.session is source else None)
+                if panel:
                     if state is None:
-                        self.audio_panel.stop("リアルタイム演奏を停止しました。")
+                        panel.stop("リアルタイム演奏を停止しました。")
+                    elif isinstance(state, tuple):
+                        panel.stop(state[1])
                     else:
-                        self.audio_panel.status.set(state)
+                        marker = panel.status if panel is self.audio_panel else panel.state
+                        marker.set(state)
                     self.refresh_controls()
             elif kind == "diagnostic":
                 append_text(self.diagnostic_box, data)
@@ -1371,6 +1403,7 @@ class App:
                     self.rate_button.configure(state="normal")
         self.library_panel.poll()
         self.audio_panel.poll()
+        self.ai_panel.poll()
         try:
             token, comparison, error = self.compare_results.get_nowait()
         except Empty:
@@ -1406,6 +1439,7 @@ class App:
         if not self.closing:
             self.closing = True
             self.audio_panel.stop()
+            self.ai_panel.stop()
             self.worker.submit("close")
             self.analysis.shutdown(wait=False, cancel_futures=True)
             self.library_scan.shutdown(wait=False, cancel_futures=True)
@@ -1417,6 +1451,7 @@ def main(argv=None):
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--midi", type=Path, help="起動時に MIDI を開く")
     parser.add_argument("--smoke-report", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--smoke-audio", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if sys.platform == "win32":
         import ctypes
@@ -1426,7 +1461,7 @@ def main(argv=None):
             pass
     root = tk.Tk()
     if args.smoke_report:
-        return portable_smoke(root, args.smoke_report)
+        return portable_smoke(root, args.smoke_report, args.smoke_audio)
     app = App(root, preview=args.preview, profile_path=DATA / "motor_profiles.local.json")
     if args.midi:
         app.load(args.midi)
@@ -1434,8 +1469,8 @@ def main(argv=None):
     return 0
 
 
-def portable_smoke(root, report):
-    from time import monotonic
+def portable_smoke(root, report, audio_path=None):
+    from traceback import format_exception
     from serial.tools import list_ports
     from .device import DeviceError
 
@@ -1448,17 +1483,25 @@ def portable_smoke(root, report):
     ports = len(list_ports.comports())
     sample = SAMPLE_DIR / "09_quartet.mid"
     app.load(sample)
-    deadline = monotonic() + 12
     stage = 0
     result = {}
+    completed = False
+
+    def finish(error=None):
+        nonlocal completed
+        if completed:
+            return
+        completed = True
+        if error:
+            result["error"] = error
+        atomic_write(report, json.dumps(result, ensure_ascii=False).encode())
+        app.close()
+
+    def callback_failed(error_type, error, traceback):
+        finish("".join(format_exception(error_type, error, traceback)))
 
     def check():
         nonlocal stage
-        if monotonic() > deadline:
-            result["error"] = f"smoke timed out at stage {stage}: {app.error.get()}"
-            atomic_write(report, json.dumps(result, ensure_ascii=False).encode())
-            app.close()
-            return
         if stage == 0 and app.ready and app.song_key:
             result["restored_memo"] = app.song_memo.get()
             app.song_memo.set("日本語の保存確認")
@@ -1477,11 +1520,26 @@ def portable_smoke(root, report):
         elif stage == 3 and "模擬接続エラー" in app.error.get():
             result["connection_error_shown"] = True
             result.update(portable_audio_smoke(app))
-            atomic_write(report, json.dumps(result, ensure_ascii=False).encode())
-            app.close()
+            if audio_path is not None:
+                app.audio_tabs.select(1)
+                root.update_idletasks()
+                app.ai_panel.transcribe_file(audio_path)
+                stage = 4
+            else:
+                finish()
+                return
+        elif stage == 4 and not app.ai_panel.busy:
+            if app.ai_panel.result is None:
+                result["error"] = app.ai_panel.state.get()
+            else:
+                notes, events, _, runtime = app.ai_panel.result
+                result.update(ai_notes=sorted({note.note for note in notes}), ai_events=len(events), ai_ms=runtime)
+            finish()
             return
         root.after(45, check)
 
+    root.report_callback_exception = callback_failed
+    root.after(12000, lambda: finish(f"smoke timed out at stage {stage}: {app.error.get()}"))
     root.after(50, check)
     root.mainloop()
     return int("error" in result)
