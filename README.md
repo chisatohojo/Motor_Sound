@@ -1,6 +1,6 @@
 # Motor_Sound
 
-**Motor_Sound Player 0.5.0** は Windows x64 のデスクトップ音声を WASAPI Loopback で取得し、リアルタイムに演奏へ割り当てます。MIDI ライブラリ、プレイリスト、曲別設定、編曲分析も利用できます。[配布版の使い方](docs/PORTABLE.md) · [リアルタイム音声](docs/REALTIME_AUDIO.md) · [Phase 4C 実機確認](docs/PHASE4C_TESTS.md)
+**Motor_Sound Player 0.6.0** は Windows x64 でローカル音声の AI 採譜、デスクトップ音声の遅延演奏、従来の MIDI と FFT 演奏を扱います。MIDI ライブラリ、プレイリスト、曲別設定、編曲分析も利用できます。[配布版の使い方](docs/PORTABLE.md) · [AI 採譜・遅延演奏](docs/AI_TRANSCRIPTION.md) · [Phase 4D 実機確認](docs/PHASE4D_TESTS.md)
 
 Pico 2 と A4988 最大4台でステッピングモーターを駆動する、Floppotron 風の機械式楽器です。Windows の **Motor_Sound Player** は FW 0.2.0 の2ch と FW 0.3.0 の4ch に対応します。Pico は先行バッファと独立した PWM スライスで STEP を生成します。
 

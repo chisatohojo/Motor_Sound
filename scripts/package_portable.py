@@ -11,18 +11,22 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 def collect_licenses(root):
     root.mkdir(exist_ok=True)
-    dependencies = ("mido", "numpy", "packaging", "pyaudiowpatch", "pyinstaller")
+    dependencies = ("mido", "numpy", "packaging", "pyaudiowpatch", "pyinstaller", "onnxruntime",
+                    "scipy", "soundfile", "cffi", "protobuf", "flatbuffers", "sympy", "mpmath", "pycparser")
     for name in dependencies:
         distribution = importlib.metadata.distribution(name)
         files = [entry for entry in distribution.files or ()
-                 if entry.name.lower().startswith(("license", "copying"))
-                 and ("dist-info" in str(entry) or len(entry.parts) == 1)]
+                 if entry.name.lower().startswith(("license", "copying", "thirdpartynotices"))
+                 and ("dist-info" in str(entry) or len(entry.parts) == 1 or name == "onnxruntime")]
         if not files:
             raise RuntimeError(f"Missing license for {name}")
         for entry in files:
             shutil.copyfile(entry.locate(), root / f"{name}-{entry.name}")
     base = Path(sys.base_prefix)
     shutil.copyfile(base / "LICENSE.txt", root / "Python-LICENSE.txt")
+    sndfile = importlib.metadata.distribution("soundfile")
+    copying = next(entry for entry in sndfile.files or () if str(entry).replace("\\", "/").endswith("_soundfile_data/COPYING"))
+    shutil.copyfile(copying.locate(), root / "libsndfile-COPYING.txt")
     for entry in Path("scripts/third_party").iterdir():
         shutil.copyfile(entry, root / entry.name)
     shutil.copyfile(base / "tcl/tk8.6/license.terms", root / "Tk-license.terms")
@@ -35,7 +39,7 @@ def collect_licenses(root):
 def publish(stage, dist):
     if not (stage / "Motor_Sound_Player.exe").is_file():
         raise RuntimeError("The staged Windows executable is missing")
-    filenames = subprocess.check_output(["git", "ls-files", "-z", "--", "samples/*.mid"]).decode().split("\0")
+    filenames = subprocess.check_output(["git", "ls-files", "-z", "--", ":(glob)samples/*.mid"]).decode().split("\0")
     midi_paths = [Path(name) for name in filenames if name]
     if len(midi_paths) != 13:
         raise RuntimeError(f"Expected 13 tracked MIDI files, got {len(midi_paths)}")
@@ -43,19 +47,26 @@ def publish(stage, dist):
         destination = stage / "samples" / path.name
         destination.parent.mkdir(exist_ok=True)
         shutil.copyfile(path, destination)
-    if set(p.name for p in (stage / "samples").iterdir()) != {p.name for p in midi_paths}:
+    staged = {p.name for p in (stage / "samples").iterdir() if p.name != "ai_comparison"}
+    if staged != {p.name for p in midi_paths}:
         raise RuntimeError("Unexpected file in staged samples")
+    comparison = subprocess.check_output(["git", "ls-files", "-z", "--", "samples/ai_comparison"]).decode().split("\0")
+    for path in map(Path, filter(None, comparison)):
+        destination = stage / path
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, destination)
     shutil.copyfile("docs/PORTABLE.md", stage / "README.md")
     (stage / "docs").mkdir(exist_ok=True)
     for doc in ("PLAYER.md", "SWEEP.md", "HARDWARE.md", "HARDWARE_TESTS.md", "PHASE5B_RESULTS.md",
                 "PHASE5B_TESTS.md", "PHASE4B_TESTS.md", "PLAYER_TESTS.md", "PHASE1_RESULTS.md",
-                "PHASE4A1_RESULTS.md", "PHASE4C_TESTS.md", "REALTIME_AUDIO.md", "PROTOCOL.md"):
+                "PHASE4A1_RESULTS.md", "PHASE4C_TESTS.md", "REALTIME_AUDIO.md", "PROTOCOL.md",
+                "AI_TRANSCRIPTION.md", "PHASE4D_TESTS.md", "PHASE4D_METRICS.md"):
         shutil.copyfile(Path("docs") / doc, stage / "docs" / doc)
     (stage / "config").mkdir(exist_ok=True)
     shutil.copyfile("host/motor_sound/default_profiles.json", stage / "config/default_profiles.json")
     collect_licenses(stage / "licenses")
 
-    release = dist / "releases" / "v0.5.0"
+    release = dist / "releases" / "v0.6.0"
     latest = dist / "latest"
     release.mkdir(parents=True, exist_ok=True)
     latest.mkdir(parents=True, exist_ok=True)

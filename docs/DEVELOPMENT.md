@@ -39,7 +39,7 @@ GUI は Python 標準の Tkinter を使用します。動作は `scripts/gui.ps1
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build_portable.ps1
-./.venv/Scripts/python.exe scripts/verify_portable.py dist/releases/v0.5.0/Motor_Sound_Player_Portable_win-x64.zip artifacts/phase4c-portable-smoke.json
+./.venv/Scripts/python.exe scripts/verify_portable.py dist/releases/v0.6.0/Motor_Sound_Player_Portable_win-x64.zip artifacts/phase4d-portable-smoke.json dist/releases/v0.5.0/Motor_Sound_Player_Portable_win-x64.zip
 ```
 
 PyInstaller 6.22.3 の one-directory ビルドを使用します。Tcl/Tk、Python と実行時依存を同梱し、登録済みのサンプル13曲と明示した文書だけをステージへ追加します。検証スクリプトは日本語の一時フォルダーに展開し、Python を含まない PATH で2回起動します。[PyInstaller の配布形式](https://www.pyinstaller.org/en/latest/usage.html)
@@ -57,3 +57,17 @@ $env:PYTHONPATH = 'host'
 ライブラリは依存を追加せず既存プロファイルと同じ JSON 系の保存手順を使えるため、バージョン付き JSON を選びました。書き換えは同一フォルダーの一時ファイルから置換し、直前の版を `.bak` に保持します。開発版は `config/library.json`、配布版は exe 隣の `data/library.json`。配布版では既存の開発プロファイルを自動取得せず、GUI の **旧設定を取り込む** で明示的に移行します。
 
 SDK やコンパイラを更新する場合は `scripts/paths.ps1`、`scripts/setup.ps1`、この版一覧を揃え、新しいビルドディレクトリでビルドとテストを実行します。SDK のビルド日時などは環境に応じて成果物へ記録されます。
+
+## AI の入力資産と Windows x64 推論依存
+
+Basic Pitch は 0.4.0 の PyPI wheel に含まれる `saved_models/icassp_2022/nmp.onnx` を改変せず同梱します。ライセンスは Apache-2.0。`basic_pitch_decoder.py` は同版の復号に基づき、依存の置換と無音のゼロ除算ガードを追加しています。以下の SHA-256 はモデル本体と CPython 3.10 Windows x64 配布 wheel のハッシュです。
+
+| 資産 | SHA-256 | 主なライセンス |
+| --- | --- | --- |
+| Basic Pitch 0.4.0 ONNX | `2c3c1d144bfa61ad236e92e169c13535c880469a12a047d4e73451f2c059a0ec` | Apache-2.0 |
+| ONNX Runtime 1.23.2 | `0be6a37a45e6719db5120e9986fcd30ea205ac8103fd1fb74b6c33348327a0cc` | MIT と第三者通知 |
+| NumPy 2.2.6 | `f0fd6321b839904e15c46e0d257fdd101dd7f530fe03fd6359c1ea63738703f3` | BSD-3-Clause と同梱通知 |
+| SciPy 1.15.3 | `9d61e97b186a57350f6d6fd72640f9e99d5a4a2b8fbf4b9ee9a841eab327dc13` | BSD-3-Clause と同梱通知 |
+| SoundFile 0.13.1 Windows wheel | `1e70a05a0626524a69e9f0f4dd2ec174b4e9567f4d8b6c11d38b5c289be36ee9` | BSD-3-Clause、同梱 libsndfile の LGPL-2.1 |
+
+libsndfile は SoundFile の wheel に付属する動的ライブラリです。[libsndfile のソース](https://github.com/libsndfile/libsndfile/tree/1.2.2) · [SoundFile](https://pypi.org/project/soundfile/0.13.1/)
