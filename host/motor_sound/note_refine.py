@@ -3,6 +3,7 @@
 from dataclasses import replace
 
 import numpy as np
+from scipy.fft import rfft
 
 FRAME = 256
 WINDOW = 2048
@@ -18,11 +19,13 @@ def refine(samples, notes, sample_rate, mode):
     bins = (440 * 2 ** ((np.array(keys) - 69) / 12) * WINDOW / sample_rate)
     harmonics = bins[:, None] * np.arange(1, 5)
     low = np.minimum(harmonics.astype(int), WINDOW // 2 - 1)
-    ratio = np.clip(harmonics - low, 0, 1)
-    for start in range(0, len(frames), 128):
-        spectrum = np.abs(np.fft.rfft(frames[start:start + 128] * hann, axis=1))
+    ratio = np.clip(harmonics - low, 0, 1).astype(np.float32)
+    weights = np.array([.48, .25, .16, .11], dtype=np.float32)
+    block_frames = 32
+    for start in range(0, len(frames), block_frames):
+        spectrum = np.abs(rfft(frames[start:start + block_frames] * hann, axis=1, workers=1))
         values = (1 - ratio) * spectrum[:, low] + ratio * spectrum[:, low + 1]
-        energy[start:start + 128] = values @ np.array([.48, .25, .16, .11])
+        energy[start:start + block_frames] = values @ weights
     rate = sample_rate / FRAME
     result = []
     for i, pitch in enumerate(keys):

@@ -35,7 +35,11 @@ def replay(engine, samples, mode, duration=None):
             chunk = samples[begin:tail] if begin < len(samples) else np.array([], dtype=np.float32)
             chunk = np.pad(chunk, (0, tail - begin - len(chunk)))
         else:
-            chunk = samples[np.arange(begin, tail) % cycle]
+            first = begin % cycle
+            length = tail - begin
+            chunk = samples[first:first + length]
+            if len(chunk) < length:
+                chunk = np.concatenate((chunk, samples[:length - len(chunk)]))
         result = engine.transcribe(chunk, mode)
         _, plan = motor_arrangement(result.notes, result.duration, profiles, mode)
         end_ms = tail * 1000 // RATE
@@ -57,8 +61,10 @@ def replay(engine, samples, mode, duration=None):
 def main(root, path, long_run):
     engine = BasicPitch()
     if long_run:
-        samples = open_audio(root / "trio/mix.wav")
+        cases = ("piano_chords", "trio", "game", "rock_pop", "orchestra")
+        samples = np.concatenate(tuple(open_audio(root / name / "mix.wav") for name in cases))
         _, report = replay(engine, samples, "MUSIC", 1800)
+        report["cases"] = cases
         path.write_text(json.dumps(report, indent=2), encoding="utf-8")
         print(json.dumps(report))
         return
