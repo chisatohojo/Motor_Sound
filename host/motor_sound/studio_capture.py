@@ -58,7 +58,7 @@ def _write(path, endpoint, stop, cancel, report, trim, capture, queue, receive, 
     writer = None
     try:
         with capture(endpoint, 20, receive) as (device, active):
-            writer = sf.SoundFile(path, "w", device.rate, device.channels, format="WAV", subtype="FLOAT")
+            writer = sf.SoundFile(path, "w", device.rate, device.channels, format="RF64", subtype="FLOAT")
 
             def consume(block):
                 nonlocal sequence, frames, written, clipped, last_sound, next_check, peak, waveform

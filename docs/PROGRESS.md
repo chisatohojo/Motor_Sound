@@ -98,3 +98,7 @@
 
 - 録音基盤を追加。WASAPI の float32 を WAV に保存する。欠落、過負荷、切断、容量不足、キャンセルを模擬試験5件で検証。
 - 次は採譜方式の比較、構造解析、自動編曲、GUI 統合と配布検証。
+
+- 採譜チェックポイント、構造候補・参考 MIDI 照合、1〜10MG 編曲、専用 MIDI、Studio GUI と比較試聴を個別にコミット。3MG の再読込照合と10MGのトラック保持を確認した。
+- 旧17曲の HIGH は旧 QUALITY と同じ Note F1 0.673。FFT 照合と HPSS は標準処理への採用を見送った。Pico 2 Release は既存 FW 0.3.1 で確認。旧版 UF2・ELF・MAP、0.6.1 ZIP と SHA-256 は `artifacts/phase4e-baseline-40eff76/` に保存した。
+- 残りは全回帰の再実行、Windows ZIP の展開検証、計測記録、GitHub の SHA 照合。

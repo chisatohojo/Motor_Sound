@@ -105,7 +105,8 @@ def load_motor(path, song, profiles):
                 raise ValueError(f"M{lane} のプロファイルと編曲時の周波数・発音長が一致しません")
             end_by_motor[lane] = end
             source = Note(midi_note.id, start, end, original, vel, midi_note.track, midi_note.channel, 0)
-            tones.append(Tone(start, end, source, note, millihz / 1000, lane, min_ms, max_ms))
+            tones.append(Tone(start, end, source, note, millihz / 1000, lane,
+                              max(min_ms, p.min_ms), min(max_ms, p.max_ms)))
         if notes or not tones:
             raise ValueError("MIDI とイベント数が一致しません")
     except (OSError, TypeError, KeyError, ValueError, OverflowError) as exc:
