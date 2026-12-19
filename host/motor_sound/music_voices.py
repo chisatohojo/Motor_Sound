@@ -13,6 +13,9 @@ def _path(notes, bass, context):
         return set()
     center = median(n.note for n in notes)
     prior = ([], [])
+    by_end = iter(sorted(range(len(notes)), key=lambda j: notes[j].end))
+    next_earlier = next(by_end, None)
+    best_earlier = None
     for i, note in enumerate(notes):
         duration = min(.65, note.end - note.start)
         register = max(-12, min(12, (center - note.note) if bass else (note.note - center)))
@@ -21,6 +24,11 @@ def _path(notes, bass, context):
         value = .48 + duration + .5 * note.confidence + register * (.075 if bass else .025)
         value += min(rhythmic, 3) * (.06 if bass else -.05)
         scores, links = prior
+        while next_earlier is not None and notes[next_earlier].end < note.start - context:
+            j = next_earlier
+            if best_earlier is None or (scores[j], -j) > (scores[best_earlier], -best_earlier):
+                best_earlier = j
+            next_earlier = next(by_end, None)
         best = (0.0, None)
         for j in range(i - 1, -1, -1):
             last = notes[j]
@@ -34,11 +42,8 @@ def _path(notes, bass, context):
             if scores[j] - penalty > best[0]:
                 best = scores[j] - penalty, j
         # Restart after long rests without losing segments that have already been tracked.
-        if best[1] is None and i:
-            earlier = [j for j in range(i) if notes[j].end < note.start - context]
-            if earlier:
-                j = max(earlier, key=scores.__getitem__)
-                best = scores[j] * .98, j
+        if best[1] is None and best_earlier is not None:
+            best = scores[best_earlier] * .98, best_earlier
         scores.append(value + best[0])
         links.append(best[1])
     index = max(range(len(notes)), key=prior[0].__getitem__)

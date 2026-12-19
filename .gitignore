@@ -10,3 +10,4 @@ __pycache__/
 /config/motor_profiles.local.json
 /config/motor_profiles.local.json.*
 /config/library.json*
+/config/studio/

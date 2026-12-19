@@ -75,7 +75,7 @@ def frame_times(count):
 
 
 class BasicPitch:
-    def __init__(self):
+    def __init__(self, provider="CPUExecutionProvider"):
         import onnxruntime as ort
 
         data = files("motor_sound").joinpath("basic_pitch.onnx").read_bytes()
@@ -84,7 +84,11 @@ class BasicPitch:
         settings = ort.SessionOptions()
         settings.intra_op_num_threads = 1
         settings.inter_op_num_threads = 1
-        self.session = ort.InferenceSession(data, settings, providers=["CPUExecutionProvider"])
+        if provider not in ort.get_available_providers():
+            raise ValueError(f"ONNX Runtime: {provider} は利用できません")
+        self.session = ort.InferenceSession(data, settings, providers=[provider])
+        if provider not in self.session.get_providers():
+            raise RuntimeError(f"ONNX Runtime: {provider} を開始できません")
 
     def infer(self, samples, cancel=lambda: False):
         keep = int(len(samples) * FPS / RATE)
@@ -103,9 +107,10 @@ class BasicPitch:
                 destination.append(array[0, OVERLAP // 2: -OVERLAP // 2])
         return {name: np.concatenate(values)[:keep] for name, values in zip(OUTPUTS, channels)}
 
-    def transcribe(self, samples, mode="MUSIC", cancel=lambda: False):
+    def transcribe(self, samples, mode="MUSIC", cancel=lambda: False, *, output=None):
         started = perf_counter()
-        output = self.infer(samples, cancel)
+        if output is None:
+            output = self.infer(samples, cancel)
         if mode == "QUALITY":
             offset = 24
             shifted = self.infer(np.pad(samples, (offset * FRAME, 0)), cancel)
