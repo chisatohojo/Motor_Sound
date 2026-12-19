@@ -5,6 +5,7 @@ from struct import error as StructError
 
 import mido
 
+STUDIO_MARKER = "Motor_Sound Studio v1"
 
 @dataclass(frozen=True)
 class Note:
@@ -47,6 +48,7 @@ class Song:
     tempos: tuple[Tempo, ...]
     programs: tuple[Program, ...]
     unpaired: int
+    studio: bool = False
 
 
 def read_midi(path: Path) -> Song:
@@ -62,12 +64,15 @@ def read_midi(path: Path) -> Song:
         raise ValueError("SMF Type 0 にはトラックが1つ必要です。")
 
     names, messages, channels = [], [], set()
+    studio = False
     end_tick = 0
     for track_no, track in enumerate(midi.tracks, 1):
         names.append(track.name or f"Track {track_no}")
         tick = 0
         for order, message in enumerate(track):
             tick += message.time
+            if message.type == "marker" and message.text == STUDIO_MARKER:
+                studio = True
             if hasattr(message, "channel"):
                 channels.add(message.channel + 1)
             if message.type in ("set_tempo", "note_on", "note_off", "program_change"):
@@ -121,4 +126,4 @@ def read_midi(path: Path) -> Song:
         raise ValueError("再生できる長さを持つ音符が MIDI ファイルにありません。")
     return Song(path.name, midi.type, duration, tuple(names), tuple(sorted(channels)),
                 tuple(sorted(notes, key=lambda note: (note.start_us, note.id))),
-                tuple(tempos), tuple(programs), unpaired + sum(map(len, active.values())))
+                tuple(tempos), tuple(programs), unpaired + sum(map(len, active.values())), studio)
