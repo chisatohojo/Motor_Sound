@@ -94,7 +94,8 @@ class StudioPanel:
         for text, action in (("選択台数を保存", lambda: self.save(False)), ("全台数を保存", lambda: self.save(True)),
                              ("プレーヤー／ライブラリへ", self.register)):
             ttk.Button(targets, text=text, command=action).pack(side="left", padx=3)
-        self.log = tk.Text(parent, height=3, wrap="word", state="disabled", font=("Yu Gothic UI", 9))
+        self.log = tk.Text(parent, height=3, wrap="word", state="disabled", font=("Yu Gothic UI", 9),
+                           bg=self.background, fg="#dae7f3", relief="flat", padx=6, pady=3)
         self.log.pack(fill="x", pady=(5, 0))
 
     @property
@@ -345,6 +346,8 @@ class StudioPanel:
             return
         if self.recording and self.capture_status:
             waveform = self.capture_status.waveform
+            canvas.create_rectangle(8, 7, 8 + max(0, w - 16) * min(1, self.capture_status.peak), 15,
+                                    fill="#63d9c3", outline="")
             for i, value in enumerate(waveform):
                 x = i * w / max(1, len(waveform) - 1)
                 canvas.create_line(x, h * .5, x, h * (.5 - .47 * value), fill="#63d9c3")
@@ -423,6 +426,8 @@ class StudioPanel:
             self.arrangements = {key: self.arrangement}
             self.seek.configure(to=self.analysis.duration)
             self.message(f"採譜 {len(self.analysis.corrected)} 音 · 編曲 {len(self.arrangement.tones)} 音 · {self.analysis.provider}")
+            if self.summary.bpm is not None:
+                self.message(f"テンポ候補 {self.summary.bpm:.0f} BPM · 調性候補 {'／'.join(self.summary.keys)}")
             if self.alignment:
                 self.message(f"参考 MIDI 照合 {self.alignment.confidence:.0%} · {self.alignment.warning or '完了'}")
         elif kind == "project":

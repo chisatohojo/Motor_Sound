@@ -102,3 +102,8 @@
 - 採譜チェックポイント、構造候補・参考 MIDI 照合、1〜10MG 編曲、専用 MIDI、Studio GUI と比較試聴を個別にコミット。3MG の再読込照合と10MGのトラック保持を確認した。
 - 旧17曲の HIGH は旧 QUALITY と同じ Note F1 0.673。FFT 照合と HPSS は標準処理への採用を見送った。Pico 2 Release は既存 FW 0.3.1 で確認。旧版 UF2・ELF・MAP、0.6.1 ZIP と SHA-256 は `artifacts/phase4e-baseline-40eff76/` に保存した。
 - 残りは全回帰の再実行、Windows ZIP の展開検証、計測記録、GitHub の SHA 照合。
+
+- 最終検証は C++ 23/23、Python 208/208 PASS。サンプル12は3MGで採用2,304音、仮想4MGで3,072音を各10回完走し、意図しない停止・採用音の欠落・重複・別セッション混入はいずれも0件。
+- 0.7.0 Windows x64 を生成し、日本語パスの展開・外部 Python なしの起動・0.6.1 の設定移行・旧 OFFLINE・Studio 採譜および試聴 WAV 生成を確認。ZIP 73,507,676 バイト、SHA-256 `526f60528dd35307999b085889d4b467e225f331241349892115799d90e4c3db`。v0.7.0 と latest に配置した。
+- FW 0.3.1 Release の UF2・ELF・MAP は退避した基準版と SHA-256 が一致。比較用の自作カノンは `samples/studio_comparison/`。GUI 画像は `artifacts/gui-phase4e-studio.png`。[計測と未達項目](PHASE4E_METRICS.md) · [操作](OFFLINE_STUDIO.md) · [実機比較手順](PHASE4E_TESTS.md)
+- 未実施は実機聴感、実デスクトップ録音、CUDA 推論と VRAM ピーク、M4 交換後の確認。旧評価17曲では採譜精度は旧 QUALITY と同じで、3MG のベース再現率は要改善。

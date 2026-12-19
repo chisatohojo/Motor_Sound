@@ -626,6 +626,10 @@ class App:
         if not self.song or self.pending_analysis:
             self.show_error("MIDI を読み込んでから比較してください。")
             return
+        if self.song.studio:
+            self.tabs.select(6)
+            self.studio_panel.message("専用 MIDI の台数比較は元の Studio プロジェクトを開いて再編曲してください")
+            return
         try:
             settings = self.collect_song_settings()
             options = self.options()

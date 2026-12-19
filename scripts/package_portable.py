@@ -47,10 +47,11 @@ def publish(stage, dist):
         destination = stage / "samples" / path.name
         destination.parent.mkdir(exist_ok=True)
         shutil.copyfile(path, destination)
-    staged = {p.name for p in (stage / "samples").iterdir() if p.name != "ai_comparison"}
+    staged = {p.name for p in (stage / "samples").iterdir() if p.name not in ("ai_comparison", "studio_comparison")}
     if staged != {p.name for p in midi_paths}:
         raise RuntimeError("Unexpected file in staged samples")
-    comparison = subprocess.check_output(["git", "ls-files", "-z", "--", "samples/ai_comparison"]).decode().split("\0")
+    comparison = subprocess.check_output(["git", "ls-files", "-z", "--", "samples/ai_comparison",
+                                           "samples/studio_comparison"]).decode().split("\0")
     for path in map(Path, filter(None, comparison)):
         destination = stage / path
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -60,13 +61,15 @@ def publish(stage, dist):
     for doc in ("PLAYER.md", "SWEEP.md", "HARDWARE.md", "HARDWARE_TESTS.md", "PHASE5B_RESULTS.md",
                 "PHASE5B_TESTS.md", "PHASE4B_TESTS.md", "PLAYER_TESTS.md", "PHASE1_RESULTS.md",
                 "PHASE4A1_RESULTS.md", "PHASE4C_TESTS.md", "REALTIME_AUDIO.md", "PROTOCOL.md",
-                "AI_TRANSCRIPTION.md", "PHASE4D_TESTS.md", "PHASE4D_METRICS.md", "PHASE4D1_TESTS.md"):
+                "AI_TRANSCRIPTION.md", "PHASE4D_TESTS.md", "PHASE4D_METRICS.md", "PHASE4D1_TESTS.md",
+                "PHASE4D1_RESULTS.md", "PHASE4E.md", "PHASE4E_MODELS.md", "PHASE4E_METRICS.md",
+                "PHASE4E_TESTS.md", "OFFLINE_STUDIO.md"):
         shutil.copyfile(Path("docs") / doc, stage / "docs" / doc)
     (stage / "config").mkdir(exist_ok=True)
     shutil.copyfile("host/motor_sound/default_profiles.json", stage / "config/default_profiles.json")
     collect_licenses(stage / "licenses")
 
-    release = dist / "releases" / "v0.6.1"
+    release = dist / "releases" / "v0.7.0"
     latest = dist / "latest"
     release.mkdir(parents=True, exist_ok=True)
     latest.mkdir(parents=True, exist_ok=True)

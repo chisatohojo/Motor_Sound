@@ -32,7 +32,8 @@ def verify(archive, report, previous=None):
         with ZipFile(archive) as package:
             names = package.namelist()
             files = [name for name in names if "/samples/" in name and name.endswith(".mid")]
-            assert sum("/ai_comparison/" not in name for name in files) == 13
+            assert sum(name.count("/") == 2 for name in files) == 13
+            assert any(name.endswith("/studio_comparison/canon.flac") for name in names)
             assert len([name for name in names if "/ai_comparison/" in name and name.endswith(".flac")]) == 6
             assert not any("/data/" in name or name.endswith((".csv", ".log", "local.json")) for name in names)
             assert any("_portaudiowpatch" in name and name.endswith(".pyd") for name in names)
@@ -62,10 +63,12 @@ def verify(archive, report, previous=None):
             result = launch(executable, smoke, parent, env, wav)
             assert result["frozen"] and result["python_dll"] and result["preview"]
             assert result["voices"] == 3 and result["samples"] == 13 and result["connection_error_shown"]
-            assert result["version"] == "0.6.1" and set(result["audio_preview_notes"]) == {60, 69, 76}
+            assert result["version"] == "0.7.0" and set(result["audio_preview_notes"]) == {60, 69, 76}
             assert result["log_exported"] and result["ports"] == 0
             assert 69 in result["ai_notes"] and result["ai_events"] >= 1
             assert result["audio_tab"] == "リアルタイム音声" and "A4" in result["audio_preview_label"]
+            assert result["studio_tab"] == "AI採譜・編曲" and 69 in result["studio_notes"]
+            assert result["studio_events"] >= 1 and result["studio_preview_rendered"]
             records.append(result)
         assert records[0]["restored_memo"] == ""
         assert records[1]["restored_memo"] == "日本語の保存確認"
@@ -81,13 +84,13 @@ def verify(archive, report, previous=None):
             old_record = launch(original / executable.name, parent / "旧版結果.json", parent, env)
             shutil.copytree(original / "data", updated / "data")
             new_record = launch(updated / executable.name, parent / "移行結果.json", parent, env)
-            assert old_record["version"] == "0.6.0" and new_record["version"] == "0.6.1"
+            assert old_record["version"] == "0.6.1" and new_record["version"] == "0.7.0"
             assert new_record["restored_memo"] == "日本語の保存確認" and new_record["voices"] == 3
             records.append({"upgrade_from": old_record["version"], "upgrade_to": new_record["version"],
                             "restored_memo": new_record["restored_memo"], "preview_voices": new_record["voices"]})
         report.parent.mkdir(parents=True, exist_ok=True)
         report.write_text(json.dumps(records, ensure_ascii=False, indent=2), encoding="utf-8")
-        print("Portable app: MIDI, FFT, offline ONNX inference, and settings recovery passed.")
+        print("Portable app: MIDI, FFT, offline ONNX, Studio and settings migration passed.")
 
 
 if __name__ == "__main__":
