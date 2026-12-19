@@ -108,6 +108,9 @@ class AiPanel:
         Thread(target=scan, daemon=True).start()
 
     def start(self):
+        if self.app.studio_panel.audio_busy:
+            self.state.set("AI採譜・編曲の録音・試聴を停止してください")
+            return
         if self.busy or self.closing_session or self.app.diagnostic_running or self.app.pending_analysis:
             return
         try:

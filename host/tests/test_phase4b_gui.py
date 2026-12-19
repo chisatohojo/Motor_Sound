@@ -46,7 +46,10 @@ def test_transport_and_roll_fit_window(gui, tmp_path, width, height, compact):
 
 def test_playlist_advances_and_finishes_idle(gui, tmp_path):
     root, app, first, second = prepare(gui, tmp_path)
-    assert len(app.tabs.tabs()) == 6
+    assert [app.tabs.tab(tab, "text") for tab in app.tabs.tabs()] == [
+        "プレーヤー", "楽曲ライブラリ", "編曲・トラック割り当て", "モーター設定・スイープ", "診断・ログ",
+        "リアルタイム音声", "AI採譜・編曲",
+    ]
     app.start_playlist((first, second))
     pump(root, lambda: app.queue_token is None and app.song_key == second)
     assert app.library.data["recent"][:2] == [second, first]

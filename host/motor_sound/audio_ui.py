@@ -130,6 +130,9 @@ class AudioPanel:
                      for p in self.app.active_profiles())
 
     def start(self):
+        if self.app.studio_panel.audio_busy:
+            self.status.set("AI採譜・編曲の録音・試聴を停止してください")
+            return
         if self.busy or self.closing_session is not None or self.app.diagnostic_running or self.app.pending_analysis:
             return
         try:

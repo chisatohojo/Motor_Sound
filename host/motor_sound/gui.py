@@ -21,6 +21,8 @@ from .diagnostics import EXPANSION_TEST_IDS, RATINGS, TEST_IDS
 from .midi import read_midi
 from .library import APP_VERSION, DATA, PORTABLE, SAMPLE_DIR, Library, SongSettings, atomic_write, song_info
 from .library_ui import LibraryPanel
+from .studio_ui import StudioPanel
+from .studio_project import load_motor
 from .player import Frame, limited_end
 from .profiles import (PROFILE_PATH, ROLES, apply_observations, load_player_settings, load_profiles,
                        note_name, read_observations, save_profiles, sweep_points)
@@ -269,6 +271,9 @@ class App:
         self.audio_tabs.add(ai_page, text="AI 遅延演奏 / OFFLINE")
         self.audio_panel = AudioPanel(self, fft_page, COLORS)
         self.ai_panel = AiPanel(self, ai_page, COLORS)
+        studio_page = ttk.Frame(self.tabs, padding=8)
+        self.tabs.add(studio_page, text="AI採譜・編曲")
+        self.studio_panel = StudioPanel(self, studio_page, PANEL)
         self.audio_tabs.bind("<<NotebookTabChanged>>", self.change_audio_tab)
         self.change_mode()
         if profile_error:
@@ -825,6 +830,7 @@ class App:
             return
         token = self.analysis_id
         known_song, profiles = self.song, self.active_profiles()
+        studio_path = path or (self.library.path_for(self.song_key) if self.song_key else None)
         self.pending_analysis = True
         self.pending_path = path
         self.refresh_controls()
@@ -834,7 +840,11 @@ class App:
             try:
                 song = read_midi(path) if path else known_song
                 used = tuple(replace(p, enabled=p.enabled and p.id in settings.motors) for p in profiles)
-                arrangement = arrange(song, used, options)
+                if song.studio:
+                    allowed = tuple(p for p in used if p.id not in options.muted)
+                    arrangement = load_motor(studio_path, song, allowed)
+                else:
+                    arrangement = arrange(song, used, options)
                 window, peak, usage, rows = summarize(song, arrangement, settings.rate)
                 lanes = {p.id: Timeline([tone for tone in arrangement.tones if tone.motor == p.id],
                                         lambda tone: tone.end_us) for p in used}
@@ -946,6 +956,7 @@ class App:
             self.load(self.library.path_for(keys[index]))
 
     def stop(self):
+        self.studio_panel.cancel()
         if self.audio_panel.busy:
             self.audio_panel.stop()
         if self.ai_panel.busy:
@@ -989,7 +1000,7 @@ class App:
 
     @property
     def audio_busy(self):
-        return self.audio_panel.busy or self.ai_panel.busy
+        return self.audio_panel.busy or self.ai_panel.busy or self.studio_panel.audio_busy
 
     def change_audio_tab(self, _):
         tab = self.audio_tabs.index(self.audio_tabs.select())
@@ -1319,7 +1330,7 @@ class App:
 
     def process(self):
         if self.closing:
-            if self.worker.closed.is_set():
+            if self.worker.closed.is_set() and self.studio_panel.job is None:
                 self.root.destroy()
             else:
                 self.root.after(25, self.process)
@@ -1439,6 +1450,7 @@ class App:
     def close(self):
         if not self.closing:
             self.closing = True
+            self.studio_panel.cancel()
             self.audio_panel.stop()
             self.ai_panel.stop()
             self.worker.submit("close")
@@ -1533,16 +1545,34 @@ def portable_smoke(root, report, audio_path=None):
                 return
         elif stage == 4 and not app.ai_panel.busy:
             if app.ai_panel.result is None:
-                result["error"] = app.ai_panel.state.get()
-            else:
-                notes, events, _, runtime = app.ai_panel.result
-                result.update(ai_notes=sorted({note.note for note in notes}), ai_events=len(events), ai_ms=runtime)
+                finish(app.ai_panel.state.get())
+                return
+            notes, events, _, runtime = app.ai_panel.result
+            result.update(ai_notes=sorted({note.note for note in notes}), ai_events=len(events), ai_ms=runtime)
+            app.tabs.select(6)
+            app.studio_panel.set_source(audio_path)
+            app.studio_panel.start_analysis()
+            stage = 5
+        elif stage == 5 and app.studio_panel.job is None:
+            from .studio_preview import render
+
+            panel = app.studio_panel
+            if panel.analysis is None or panel.arrangement is None:
+                finish(panel.status.get())
+                return
+            preview = report.with_name(report.stem + "-studio.wav")
+            render(preview, 0, panel.analysis.duration, "サイン波", tones=panel.arrangement.tones)
+            result.update(studio_notes=sorted({n.note for n in panel.analysis.corrected}),
+                          studio_events=len(panel.arrangement.tones), studio_provider=panel.analysis.provider,
+                          studio_preview_rendered=preview.stat().st_size > 44,
+                          studio_tab=app.tabs.tab(6, "text"))
+            preview.unlink()
             finish()
             return
         root.after(45, check)
 
     root.report_callback_exception = callback_failed
-    root.after(12000, lambda: finish(f"smoke timed out at stage {stage}: {app.error.get()}"))
+    root.after(25000, lambda: finish(f"smoke timed out at stage {stage}: {app.error.get()}"))
     root.after(50, check)
     root.mainloop()
     return int("error" in result)
