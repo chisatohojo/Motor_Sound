@@ -7,6 +7,7 @@
 #include "pico/stdlib.h"
 #include "tusb.h"
 
+#include <algorithm>
 #include <cstring>
 
 using namespace motor_sound;
@@ -99,7 +100,8 @@ public:
         connected_ = true;
         send();
         if (control_.tick(false)) discard_input();
-        // Limit command work between USB tasks and scheduler passes.
+        control_.timing.rx_peak = std::max(control_.timing.rx_peak, static_cast<unsigned>(tud_cdc_available()));
+        // Give TinyUSB and the safety tick a turn after every complete command.
         for (unsigned budget = 0; budget < CFG_TUD_CDC_RX_BUFSIZE; ++budget) {
             const int value = tud_cdc_read_char();
             if (value < 0) break;
@@ -107,8 +109,10 @@ public:
             if (!line.ready) continue;
             command(line);
             if (control_.tick(false)) discard_input();
+            break;
         }
-        if (control_.tick()) discard_input();
+        // An already queued STOP must be processed before starting another note.
+        if (control_.tick(tud_cdc_available() == 0 && !reader_.pending_stop())) discard_input();
         send();
     }
 
@@ -120,7 +124,9 @@ private:
 
     void send() {
         if (begin_ < end_) {
-            begin_ += tud_cdc_write(tx_.data() + begin_, end_ - begin_);
+            const auto written = tud_cdc_write(tx_.data() + begin_, end_ - begin_);
+            if (written == 0) ++control_.timing.tx_stalls;
+            begin_ += written;
             if (begin_ == end_) begin_ = end_ = 0;
         }
         tud_cdc_write_flush();
@@ -139,6 +145,7 @@ private:
         }
         std::memcpy(tx_.data() + end_, text, length);
         end_ += length;
+        control_.timing.tx_peak = std::max(control_.timing.tx_peak, static_cast<unsigned>(end_ - begin_));
     }
 
     void command(LineReader::Result line) {

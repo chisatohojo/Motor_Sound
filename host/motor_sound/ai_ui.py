@@ -129,7 +129,7 @@ class AiPanel:
             return
         preview = self.app.preview.get()
         if not preview and not self.app.connected:
-            self.state.set("FW 0.3.0 の Pico に接続してください。")
+            self.state.set("FW 0.3.0 または 0.3.1 の Pico に接続してください。")
             return
         if not any(p.enabled for p in source.profiles):
             self.state.set("使用できるモーターがありません。")
@@ -223,9 +223,10 @@ class AiPanel:
                 self.app.refresh_controls()
         if self.closing_session is not None and self.closing_session.closed.is_set():
             self.closing_session = None
-        if self.session is not None and self.session.error:
+        if self.session is not None and self.session.error and (not self.armed or self.app.preview.get()):
             message = self.session.error
             self.app.stop()
+            self.app.append_log(f"AI · {message}")
             self.state.set(message)
         busy = self.busy
         self.capture.configure(state="disabled" if busy or self.closing_session else "normal")

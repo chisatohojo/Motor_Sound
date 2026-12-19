@@ -1,3 +1,4 @@
+import json
 import threading
 from collections import deque
 from queue import Empty, Queue
@@ -7,7 +8,7 @@ from serial.tools import list_ports
 
 from .ai_stream import AiOutput
 from .audio_live import RealtimeOutput
-from .device import DeviceError, NoCommunication, connect
+from .device import DeviceError, NoCommunication, REALTIME_FIRMWARE, connect
 from .diagnostics import audition_scale, hardware_test, require_idle, sweep
 from .player import Player, capabilities
 
@@ -33,6 +34,7 @@ class Worker:
         self.preview = False
         self.connected_port = None
         self._firmware_alerts = None
+        self._firmware_boot = None
         self.thread = threading.Thread(target=self._run, name="motor-sound-com", daemon=True)
         self.thread.start()
 
@@ -81,25 +83,31 @@ class Worker:
         self.connected_port = getattr(device.wire, "port", port or "Pico 2")
         try:
             self.player.caps = capabilities(device)
+            if device.version.firmware == "0.3.1":
+                self._firmware_boot = json.loads(device.command("DIAG"))["boot_id"]
         except DeviceError as exc:
             raise DeviceError(f"FW {device.version.firmware} · {exc}") from exc
+        except (ValueError, KeyError, TypeError) as exc:
+            raise DeviceError("FW 0.3.1 の DIAG 応答が不正です。") from exc
         self.log(f"{self.connected_port} 接続 · FW {device.version.firmware}")
         self.emit("connection", (self.connected_port, device.version.firmware, self.player.caps.channels))
 
-    def _disconnect(self):
+    def _disconnect(self, *, stopped=False):
         self._end_realtime()
         self.play_token = None
         device = self.player.device
         try:
             if device:
                 try:
-                    self.player.halt(emergency=True)
+                    if not stopped:
+                        self.player.halt(emergency=True)
                 finally:
                     device.wire.close()
         finally:
             self.player.device = self.player.caps = None
             self.connected_port = None
             self._firmware_alerts = None
+            self._firmware_boot = None
             self.emit("connection", None)
 
     def _device(self):
@@ -112,6 +120,72 @@ class Worker:
             output, self.realtime = self.realtime, None
             output.source.stop()
             self.emit("realtime", (output.source, reason))
+
+    def _recover(self, job, args, cause):
+        player = self.player
+        device = player.device
+        output = self.realtime
+        stream = player.stream
+        sid = getattr(output, "id", None) if output else getattr(stream, "id", None)
+        source = output.source if output else args[0] if job in ("ai_start", "realtime_start") else None
+        is_audio = source is not None
+        is_ai = isinstance(output, AiOutput) or job == "ai_start"
+        is_playback = is_audio or player.window is not None or job == "play"
+        incident = str(cause)
+        origin = "PC/USB" if isinstance(cause, NoCommunication) else "PC/PROTOCOL"
+        if source is not None and getattr(source, "error", None) == incident:
+            origin = getattr(source, "error_origin", "WASAPI")
+        details = tuple(getattr(device, "trace", ()))
+
+        # STOP takes precedence over status or diagnostic requests.
+        self.play_token = None
+        try:
+            player.halt(emergency=True)
+        except (DeviceError, OSError) as stop_error:
+            self.log(f"後処理 STOP のエラー · {stop_error}")
+            if device is not None and not device.synced:
+                try:
+                    device.stop()
+                except (DeviceError, OSError) as fallback:
+                    self.log(f"後処理 STOP の再送エラー · {fallback}")
+
+        if is_playback:
+            version = device.version.firmware if device and device.version else "不明"
+            mode = "AI" if is_ai else "FFT" if is_audio else "MIDI"
+            setting = (f"{getattr(source, 'mode', '')} delay={getattr(source, 'delay', '?')}s" if is_ai else
+                       getattr(getattr(source, "settings", None), "mode", "") if is_audio else
+                       f"{player.song_name} tempo={player.rate}%")
+            channels = getattr(output, "channels", None) if is_audio else [p.id for p in player.profiles if p.enabled]
+            self.log(f"演奏診断 · mode={mode} {setting} channels={channels} FW={version} sid={sid} 直接検知={origin} {incident}")
+            self.log("直近の送受信（停止処理前）\n" + "\n".join(details))
+            first = origin if origin in ("WASAPI", "AI", "FFT") else "不明"
+            if device and device.synced and version == "0.3.1":
+                try:
+                    diagnostic = json.loads(device.command("DIAG"))
+                    fault = diagnostic.get("fault")
+                    boot = getattr(self, "_firmware_boot", None)
+                    same_boot = boot is None or diagnostic["boot_id"] == boot
+                    if not same_boot:
+                        self.log(f"Pico 再起動 · boot={diagnostic['boot']} · boot_id={boot}→{diagnostic['boot_id']}")
+                    elif fault is not None and fault["sid"] == sid:
+                        first = f"{fault['cause']} / {fault['error']}"
+                    elif sid is not None and diagnostic["sid"] != sid:
+                        self.log(f"Pico セッション不一致 · boot={diagnostic['boot']}, 現在 sid={diagnostic['sid']}")
+                    elif diagnostic["state"] == "done":
+                        self.log("Pico セッションは正常完了済みです")
+                    if fault is not None and (not same_boot or fault["sid"] != sid):
+                        diagnostic["fault"] = None
+                    self.log("STOP 後 DIAG · " + json.dumps(diagnostic, ensure_ascii=False, separators=(",", ":")))
+                except (DeviceError, ValueError, KeyError, TypeError, AttributeError, InterruptedError) as error:
+                    self.log(f"STOP 後 DIAG 取得なし · {error}")
+            self.log(f"初発理由 · {first}")
+
+        self._end_realtime(("error", incident))
+        self.log(f"異常 · {incident}")
+        self.emit("error", incident)
+        if job == "connect" or isinstance(cause, NoCommunication) or (device and not device.synced):
+            self._disconnect(stopped=True)
+        self.emit("operation", None)
 
     def _report(self, item):
         self.log(item)
@@ -190,8 +264,8 @@ class Worker:
             if source.cancelled.is_set() or self.realtime is not None:
                 return
             device = self._device()
-            if device.version.firmware != "0.3.0":
-                raise DeviceError("リアルタイム演奏には FW 0.3.0 が必要です。")
+            if device.version.firmware not in REALTIME_FIRMWARE:
+                raise DeviceError("リアルタイム演奏には FW 0.3.0 または 0.3.1 が必要です。")
             self.play_token = None
             player.stop(emergency=True)
             self._checkpoint()
@@ -265,7 +339,7 @@ class Worker:
         next_alert = 0.0
         try:
             while True:
-                job = None
+                job, args = None, ()
                 with self._guard:
                     if self._jobs:
                         job, args = self._jobs.popleft()
@@ -291,7 +365,7 @@ class Worker:
                     device = self.player.device
                     if not self._cancel.is_set() and device and now >= next_alert:
                         info = frame.channels if frame is not None else None
-                        if self.player.stream is None:
+                        if self.player.stream is None and not isinstance(self.realtime, AiOutput):
                             info = device.status()
                         if info is not None:
                             alerts = (info.last_stop, info.last_error)
@@ -307,19 +381,7 @@ class Worker:
                 except (InterruptedError, KeyboardInterrupt):
                     pass
                 except (DeviceError, OSError, ValueError) as exc:
-                    self._end_realtime(("error", str(exc)))
-                    self.play_token = None
-                    self.log(f"異常 · {exc}")
-                    self.emit("error", str(exc))
-                    device = self.player.device
-                    try:
-                        if job == "connect" or isinstance(exc, NoCommunication) or (device and not device.synced):
-                            self._disconnect()
-                        else:
-                            self.player.halt(emergency=True)
-                    except (DeviceError, OSError) as stop_error:
-                        self.log(f"STOP 応答なし · {stop_error}")
-                    self.emit("operation", None)
+                    self._recover(job, args, exc)
                 finally:
                     if job in OPERATIONS:
                         with self._guard:

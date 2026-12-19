@@ -136,8 +136,7 @@ class Stream:
                     or not 0 <= status.horizon <= self.window.total_ms):
                 raise DeviceError("Pico の演奏セッションまたはバッファ状態が不正です。")
             if status.state in ("fault", "stopped"):
-                info = device.status()
-                raise DeviceError(f"演奏バッファ停止 ({info.last_stop}, {info.last_error})。")
+                raise DeviceError(f"演奏バッファ停止 (sid={self.id}, BSTAT={status.state})。")
             if status.state not in ("filling", "armed", "running", "done"):
                 raise DeviceError(f"Pico の演奏状態が不正です ({status.state})。")
             self.status, self.free = status, status.free
@@ -169,9 +168,11 @@ class Stream:
                 raise DeviceError("冒頭の音符密度が高く、必要な先行時間を確保できません。")
             device.command(f"START {self.id}")
             self.started = True
+            self.next_channels = device.clock() + 0.5
         if self.started and device.clock() >= self.next_channels:
+            device.heartbeat_if_due()
             self.channels = device.status()
-            self.next_channels = device.clock() + 0.20
+            self.next_channels = device.clock() + 0.5
         return self.status
 
 
@@ -192,6 +193,7 @@ class Player:
         self.caps: Capability | None = None
         self.content: Arrangement | None = None
         self.profiles = ()
+        self.song_name = ""
         self.duration_us = self.position_us = 0
         self.rate = 100
         self.loop = False
@@ -200,9 +202,10 @@ class Player:
         self.stream: Stream | None = None
         self.epoch = 0.0
 
-    def load(self, content: Arrangement, duration_us: int, profiles, rate: int | None = None) -> None:
+    def load(self, content: Arrangement, duration_us: int, profiles, rate: int | None = None, song_name="") -> None:
         self.stop()
         self.content, self.duration_us, self.profiles = content, duration_us, profiles
+        self.song_name = song_name
         if rate is not None:
             self.rate = rate
 

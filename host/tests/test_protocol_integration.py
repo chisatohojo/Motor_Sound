@@ -68,10 +68,10 @@ class NativeSerial:
 
 
 @contextmanager
-def native_rig(channels):
+def native_rig(channels, *, executable=None):
     build = Path("build/native")
     name = "motor_sound_protocol_legacy" if channels == 2 else "motor_sound_protocol_sim"
-    binary = next((build / (name + suffix) for suffix in (".exe", "")
+    binary = executable or next((build / (name + suffix) for suffix in (".exe", "")
                    if (build / (name + suffix)).is_file()), None)
     if binary is None:
         pytest.skip("Run scripts/test.ps1 to build the native protocol simulator")
@@ -81,7 +81,8 @@ def native_rig(channels):
                     sleep=lambda seconds: wire.advance(max(1, round(seconds * 1000))))
     try:
         version = device.identify()
-        assert version.firmware == ("0.2.0" if channels == 2 else "0.3.0") and version.protocol == 1
+        firmware = "0.2.0" if channels == 2 else "0.3.0" if executable else "0.3.1"
+        assert version.firmware == firmware and version.protocol == 1
         player = Player(clock=device.clock)
         player.device, player.caps = device, capabilities(device)
         yield wire, device, player

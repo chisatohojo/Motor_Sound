@@ -50,16 +50,16 @@ def test_overlap_does_not_replay_held_notes_and_keeps_repetition():
     assert [event.duration for event in data] == [660, 220]
 
 
-def simulate_native(duration_ms):
+def simulate_native(duration_ms, *, delay=3.0, confirmation_ms=1400):
     with native_rig(4) as (wire, device, player):
-        audio = source(device.clock)
+        audio = source(device.clock, delay)
         stream = AiOutput(device, audio, profiles(), player.caps, clock=device.clock)
         at = 0
         epoch = None
         session_id = None
         snapshot = []
-        while wire.now_ms <= duration_ms + 3000:
-            if at <= wire.now_ms - 1400:
+        while wire.now_ms <= duration_ms + round(delay * 1000):
+            if at <= wire.now_ms - confirmation_ms:
                 events = () if at // 100 % 19 == 18 else tuple(
                     Scheduled(at, ch, 440000 + ch * 100000, 80, 69 + ch) for ch in range(1, 4))
                 audio.timeline.commit(at + 100, events)

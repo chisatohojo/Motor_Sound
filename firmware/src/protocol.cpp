@@ -1,9 +1,42 @@
 #include "protocol.hpp"
 
+#include <algorithm>
+#include <cinttypes>
 #include <cstdio>
 
 namespace motor_sound {
 namespace {
+int diagnostic(const Controller& control, char* line, std::size_t capacity) {
+    const auto& fault = control.first_fault();
+    const auto& t = control.timing;
+    const auto state = control.stream_status();
+    int used = std::snprintf(line, capacity,
+        "OK DIAG {\"boot\":\"%s\",\"boot_id\":%u,\"sid\":%u,\"state\":\"%s\",\"fault\":",
+        stop_name(control.boot_reason), control.boot_id, state.id, stream_name(state.state));
+    if (used < 0 || static_cast<std::size_t>(used) >= capacity) return -1;
+    int extra;
+    if (fault) {
+        constexpr const char* kinds[] = {"HORIZON", "LATE", "EVENT", "REJECTED", "TIMEOUT", "USB_LOST"};
+        extra = std::snprintf(line + used, capacity - used,
+            "{\"sid\":%u,\"cause\":\"%s\",\"error\":\"%s\",\"time_us\":%" PRIu64
+            ",\"position_ms\":%u,\"horizon_ms\":%u,\"queued\":%u,\"next_ms\":%d,\"late_us\":%" PRIu64
+            ",\"heartbeat_age_us\":%" PRIu64 "}", fault->id, kinds[static_cast<unsigned>(fault->kind)],
+            error_name(fault->error), fault->time_us, fault->position_ms, fault->horizon_ms, fault->queued,
+            fault->has_next ? static_cast<int>(fault->next_ms) : -1, fault->late_us, fault->heartbeat_age_us);
+    } else {
+        extra = std::snprintf(line + used, capacity - used, "null");
+    }
+    if (extra < 0 || static_cast<std::size_t>(extra) >= capacity - used) return -1;
+    used += extra;
+    extra = std::snprintf(line + used, capacity - used,
+        ",\"tick_us\":%" PRIu64 ",\"ready_us\":%" PRIu64 ",\"add_us\":%" PRIu64
+        ",\"pwm_us\":%" PRIu64 ",\"status_us\":%" PRIu64 ",\"start_late_us\":%" PRIu64
+        ",\"rx_peak\":%u,\"tx_peak\":%u,\"tx_stalls\":%u,\"cache_hits\":%u,\"cache_misses\":%u}\n",
+        t.tick_us, t.ready_us, t.add_us, t.pwm_us, t.status_us, t.start_late_us,
+        t.rx_peak, t.tx_peak, t.tx_stalls, t.cache_hits, t.cache_misses);
+    return extra < 0 || static_cast<std::size_t>(extra) >= capacity - used ? -1 : used + extra;
+}
+
 int status(const Controller& control, char* line, std::size_t capacity) {
     int used = std::snprintf(line, capacity,
         "OK STATUS {\"clock_hz\":%lu,\"last_stop\":\"%s\",\"last_error\":\"%s\",\"channels\":[",
@@ -30,7 +63,15 @@ int handle_line(Controller& control, LineReader::Result line, char* buffer, std:
     Command command;
     auto error = line.error;
     if (error == Error::none) error = parse(line.line, command);
-    if (error == Error::none) error = control.execute(command);
+    if (error == Error::none) {
+        if (command.op == Op::add) {
+            const auto began = control.now_us();
+            error = control.execute(command);
+            control.timing.add_us = std::max(control.timing.add_us, control.now_us() - began);
+        } else {
+            error = control.execute(command);
+        }
+    }
     if (error != Error::none) {
         control.record(error);
         return std::snprintf(buffer, capacity, "ERR %s\n", error_name(error));
@@ -41,8 +82,13 @@ int handle_line(Controller& control, LineReader::Result line, char* buffer, std:
     case Op::version:
         return std::snprintf(buffer, capacity, "OK VERSION %s %u %u %u\n", firmware_version,
                              protocol_version, heartbeat_ms, timeout_ms);
-    case Op::status:
-        return status(control, buffer, capacity);
+    case Op::status: {
+        const auto began = control.now_us();
+        const auto length = status(control, buffer, capacity);
+        control.timing.status_us = std::max(control.timing.status_us, control.now_us() - began);
+        return length;
+    }
+    case Op::diag: return diagnostic(control, buffer, capacity);
     case Op::caps:
         return std::snprintf(buffer, capacity, "OK CAPS %u %u %u %u %u %u %u %u %u\n",
                              stream_version, channel_count, stream_capacity,

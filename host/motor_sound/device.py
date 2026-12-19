@@ -1,6 +1,7 @@
 import json
 import math
 import time
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Callable
@@ -13,6 +14,7 @@ MAX_LINE = 96
 MAX_REPLY = 1536
 REPLY_TIMEOUT = 0.45
 Logger = Callable[[str, str], None]
+REALTIME_FIRMWARE = ("0.3.0", "0.3.1")
 
 
 class DeviceError(Exception):
@@ -21,6 +23,10 @@ class DeviceError(Exception):
 
 class Rejected(DeviceError):
     """A well-framed command rejection reported by the firmware."""
+
+    def __init__(self, message, *, command=None):
+        super().__init__(message)
+        self.command = command
 
 
 class NoCommunication(DeviceError):
@@ -111,6 +117,9 @@ class Device:
         self.next_heartbeat = 0.0
         self.synced = True
         self.checkpoint = None
+        self.trace = deque(maxlen=64)
+        self.trace_epoch = clock()
+        self.heartbeat_at = None
 
     def _write(self, data: bytes) -> None:
         if self.log:
@@ -127,6 +136,11 @@ class Device:
         data = command.encode("ascii")
         if len(data) > MAX_LINE or any(byte < 32 or byte > 126 for byte in data):
             raise ValueError("コマンド形式が不正です。")
+        sent = self.clock()
+        line = "応答なし"
+        interval = (sent - self.heartbeat_at) * 1000 if command == "HEARTBEAT" and self.heartbeat_at is not None else None
+        if command == "HEARTBEAT":
+            self.heartbeat_at = sent
         try:
             self._write(data + b"\n")
             end = self.clock() + reply_timeout
@@ -146,7 +160,7 @@ class Device:
             if self.log:
                 self.log("RX", line)
             if line.startswith("ERR ") and len(line.split()) == 2:
-                raise Rejected(f"デバイス応答 {line}")
+                raise Rejected(f"{command} → {line}", command=command)
             prefix = f"OK {expected}"
             if line == prefix:
                 return ""
@@ -164,6 +178,10 @@ class Device:
         except (DeviceError, KeyboardInterrupt):
             self.synced = False
             raise
+        finally:
+            gap = f" HB間隔={interval:.1f}ms" if interval is not None else ""
+            self.trace.append(f"+{(sent - self.trace_epoch) * 1000:.1f}ms {command} → {line[:240]} "
+                              f"RTT={(self.clock() - sent) * 1000:.1f}ms{gap}")
 
     def identify(self) -> Version:
         if self._request("PING", "PONG") != "Motor_Sound 1":

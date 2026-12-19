@@ -19,7 +19,6 @@ class AiOutput:
         self.next_poll = 0.0
         self.advanced = 0
         self.status = BufferStatus(0, "filling", 0, 0, caps.capacity)
-        self.initial_error = device.status().last_error
         for profile in profiles:
             device.direction(profile.id, profile.direction)
 
@@ -64,6 +63,7 @@ class AiOutput:
             if at < self.advanced:
                 raise DeviceError("確定済み区間に古い音符が到着しました。")
             duration = min(entry.duration, self.caps.max_note_ms, self.caps.max_time_ms - at)
+            device.heartbeat_if_due()
             device.command(f"ADD {self.id} {at} {entry.channel} {entry.mhz} {duration}")
             free -= 1
             sent += 1
@@ -97,6 +97,5 @@ class AiOutput:
         if (status.id != self.id or status.state not in ("filling", "armed", "running", "done")
                 or not 0 <= status.position <= status.horizon <= self.advanced
                 or not 0 <= status.free <= self.caps.capacity):
-            actual = self.device.status()
-            raise DeviceError(f"AI 演奏バッファ停止 ({actual.last_stop} / {actual.last_error})。")
+            raise DeviceError(f"AI 演奏バッファ停止 (sid={self.id}, BSTAT={status})。")
         self.status, self.next_poll = status, now + .06

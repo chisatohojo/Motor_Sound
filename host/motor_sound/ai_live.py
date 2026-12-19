@@ -7,7 +7,7 @@ from time import monotonic, perf_counter, thread_time
 
 import numpy as np
 
-from .audio_capture import loopback
+from .audio_capture import AudioError, loopback
 from .music_voices import motor_arrangement
 from .player import Capability, Window
 from .transcription import BasicPitch, PRESETS, convert_rate
@@ -164,6 +164,7 @@ class AiSession:
         self.timeline, self.ring = Timeline(), None
         self.cancelled, self.closed = Event(), Event()
         self.endpoint, self.latest, self.error = None, None, None
+        self.error_origin = "AI"
         self.output = None
         self.armed_at = None
         self.thread = Thread(target=self._run, name="motor-sound-ai", daemon=True)
@@ -193,6 +194,7 @@ class AiSession:
                 samples = np.frombuffer(block.pcm, np.float32).reshape(-1, self.endpoint.channels)
                 self.ring.add(block.sequence, samples.mean(axis=1), block.captured)
             except Exception as exc:
+                self.error_origin = "WASAPI"
                 self.error = str(exc)
 
         def callback(block):
@@ -214,6 +216,7 @@ class AiSession:
         except InterruptedError:
             pass
         except Exception as exc:
+            self.error_origin = "WASAPI" if isinstance(exc, AudioError) else "AI"
             self.error = str(exc) or type(exc).__name__
         finally:
             self.closed.set()
@@ -224,9 +227,9 @@ class AiSession:
         hop = round(ring.rate * .60)
         while not self.cancelled.is_set() and not self.error:
             if not active():
-                raise ValueError("再生デバイスとの接続が切れました。")
+                raise AudioError("再生デバイスとの接続が切れました。")
             if self.armed_at and ring.latest_at and monotonic() - ring.latest_at > .85:
-                raise ValueError("音声データが途切れたため演奏を停止しました。")
+                raise AudioError("音声データが途切れたため演奏を停止しました。")
             if ring.tail - previous < hop:
                 self.cancelled.wait(.015)
                 continue

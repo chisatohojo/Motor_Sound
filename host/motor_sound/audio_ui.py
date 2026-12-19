@@ -156,7 +156,7 @@ class AudioPanel:
             self.app.worker.submit("realtime_start", self.session, profiles)
             self.status.set("発音待機中…")
         else:
-            self.status.set("FW 0.3.0 の Pico に接続してください。")
+            self.status.set("FW 0.3.0 または 0.3.1 の Pico に接続してください。")
             return
         self.armed = True
 
@@ -190,8 +190,9 @@ class AudioPanel:
         if self.closing_session is not None and self.closing_session.closed.is_set():
             self.closing_session = None
         source = self.session
-        if source is not None and source.error:
+        if source is not None and source.error and (not self.armed or self.app.preview.get()):
             self.app.stop()
+            self.app.append_log(f"WASAPI · {source.error}")
             self.status.set(source.error)
             source = None
         busy = source is not None

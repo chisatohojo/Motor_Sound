@@ -1,5 +1,6 @@
 #include "control.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 namespace motor_sound {
@@ -42,29 +43,39 @@ double midi_hz(unsigned note) {
 
 std::optional<Pwm> plan_pwm(uint32_t clock_hz, double hz) {
     if (!std::isfinite(hz) || hz < min_hz || hz > max_hz || !clock_hz) return {};
-    std::optional<Pwm> best;
     const double cycles16 = static_cast<double>(clock_hz) * 16;
+    const double target = cycles16 / hz;
+    const auto whole_target = static_cast<unsigned>(target);
+    const bool exact_target = target == whole_target;
+    const unsigned ceil_target = whole_target + !exact_target;
+    const auto guard = (static_cast<uint64_t>(clock_hz) * edge_guard_us + 999999) / 1000000;
+    struct Candidate { unsigned div{}, counts{}, product{}; };
+    Candidate below{}, above{};
     // Keep integer divider settings when they yield the same error; they have no divider jitter.
     for (unsigned phase = 0; phase < 2; ++phase) {
         for (unsigned div = phase ? 17 : 16; div <= 4095; div += phase ? 1 : 16) {
             if (phase && div % 16 == 0) continue;
-            const double ideal = cycles16 / (div * hz);
-            if (ideal > 65537 || ideal < 2) continue;
-            const auto floor_counts = static_cast<unsigned>(ideal);
+            if (ceil_target > 65537u * div || whole_target < 2u * div) continue;
+            const auto floor_counts = whole_target / div;
             for (unsigned counts = floor_counts; counts <= floor_counts + 1; ++counts) {
                 if (counts > 65536) continue;
-                const unsigned high = counts / 2;
-                const uint64_t whole_div = div / 16;
-                if (high * whole_div * 1000000 < static_cast<uint64_t>(clock_hz) * edge_guard_us)
-                    continue;
-                const double actual = cycles16 / (div * counts);
-                if (!best || std::abs(actual - hz) < std::abs(best->actual - hz))
-                    best = Pwm{div, counts - 1, high, hz, actual};
+                if ((counts / 2) * (div / 16) < guard) continue;
+                const unsigned product = div * counts;
+                if (exact_target && product == whole_target)
+                    return Pwm{div, counts - 1, counts / 2, hz, cycles16 / product};
+                if (product <= whole_target && product > below.product) below = {div, counts, product};
+                if (product > whole_target && (!above.product || product < above.product))
+                    above = {div, counts, product};
             }
         }
-        if (best && best->actual == hz) break;
     }
-    return best;
+    if (!below.product && !above.product) return {};
+    const double below_error = below.product ? std::abs(cycles16 / below.product - hz) : INFINITY;
+    const double above_error = above.product ? std::abs(cycles16 / above.product - hz) : INFINITY;
+    const auto order = [](Candidate c) { return (c.div % 16 ? 4096u : 0u) + c.div; };
+    const auto best = below_error < above_error ||
+        (below_error == above_error && order(below) <= order(above)) ? below : above;
+    return Pwm{best.div, best.counts - 1, best.counts / 2, hz, cycles16 / best.product};
 }
 
 const char* error_name(Error error) {
@@ -107,11 +118,14 @@ Error parse(std::string_view line, Command& command) {
         {"SYNC", Op::sync, 4}, {"DIR", Op::dir, 3}, {"STOP", Op::stop, 1},
         {"CAPS", Op::caps, 1}, {"BEGIN", Op::begin, 1}, {"ADD", Op::add, 6},
         {"ADV", Op::advance, 3}, {"END", Op::end, 3}, {"BSTAT", Op::bstat, 1},
-        {"START", Op::start, 2}, {"CLEAR", Op::clear, 2}
+        {"START", Op::start, 2}, {"CLEAR", Op::clear, 2}, {"DIAG", Op::diag, 1}
     };
     command = {};
     for (const auto& def : commands) {
         if (def.name != tokens[0]) continue;
+#ifdef MOTOR_SOUND_TEST_LEGACY
+        if (def.op == Op::diag) return Error::command;
+#endif
         if (count != def.count) return Error::syntax;
         command.op = def.op;
         if (count == 1) return Error::none;
@@ -180,8 +194,23 @@ void LineReader::reset() {
     cr_ = invalid_ = overflow_ = false;
 }
 
+bool LineReader::pending_stop() const {
+    if (invalid_ || overflow_) return false;
+    auto whitespace = [](char c) { return c == ' ' || c == '\t'; };
+    std::size_t offset = 0;
+    while (offset < size_ && whitespace(data_[offset])) ++offset;
+    if (offset == size_) return false;
+    constexpr char stop[] = "STOP";
+    for (std::size_t i = 0; offset < size_; ++offset, ++i) {
+        if (i < sizeof(stop) - 1 ? data_[offset] != stop[i] : !whitespace(data_[offset]))
+            return false;
+    }
+    return true;
+}
+
 Controller::Controller(MotorDriver& driver, uint32_t clock, bool watchdog_reset, unsigned session_seed)
-    : last_stop(watchdog_reset ? Stop::watchdog : Stop::boot), clock_hz(clock), driver_(driver) {
+    : boot_reason(watchdog_reset ? Stop::watchdog : Stop::boot), boot_id(session_seed),
+      last_stop(boot_reason), clock_hz(clock), driver_(driver) {
     stream_.id = session_seed % 999999999;
     driver_.stop(all_channels);
 }
@@ -213,7 +242,8 @@ Error Controller::execute(const Command& command) {
             last_stop = Stop::stop;
         }
     } else if (command.op == Op::heartbeat) {
-        lease_ = driver_.now_us() + timeout_ms * 1000;
+        last_heartbeat_ = driver_.now_us();
+        lease_ = last_heartbeat_ + timeout_ms * 1000;
     } else if (command.op == Op::dir) {
         if (stream_.open()) return Error::busy;
         stop(command.mask);
@@ -254,8 +284,19 @@ Error Controller::execute(const Command& command) {
 
 bool Controller::tick(bool start_ready) {
     const auto now = driver_.now_us();
+    if (tick_seen_) timing.tick_us = std::max(timing.tick_us, now - last_tick_);
+    last_tick_ = now;
+    tick_seen_ = true;
+    if (start_ready) {
+        if (ready_seen_) timing.ready_us = std::max(timing.ready_us, now - last_ready_);
+        last_ready_ = now;
+        ready_seen_ = true;
+    }
     if ((active() || stream_.open()) && now >= lease_) {
-        if (stream_.open()) close_stream(StreamState::fault, Stop::timeout);
+        if (stream_.open()) {
+            save_fault(FaultKind::timeout, Error::none);
+            close_stream(StreamState::fault, Stop::timeout);
+        }
         else {
             stop(all_channels);
             last_stop = Stop::timeout;
@@ -289,7 +330,11 @@ bool Controller::tick(bool start_ready) {
 }
 
 void Controller::disconnected() {
-    if (stream_.open()) close_stream(StreamState::fault, Stop::usb_lost);
+    tick_seen_ = ready_seen_ = false;
+    if (stream_.open()) {
+        save_fault(FaultKind::usb, Error::none);
+        close_stream(StreamState::fault, Stop::usb_lost);
+    }
     else {
         stop(all_channels);
         last_stop = Stop::usb_lost;
@@ -316,10 +361,41 @@ void Controller::close_stream(StreamState state, Stop reason) {
     last_stop = reason;
 }
 
-Error Controller::buffer_fault(Error reason) {
+void Controller::save_fault(FaultKind kind, Error reason, uint64_t late_us) {
+    if (fault_saved_) return;
+    const auto now = driver_.now_us();
+    const bool positioned = (stream_.state == StreamState::armed || stream_.state == StreamState::running)
+        && now >= stream_.epoch;
+    const unsigned position = positioned ? static_cast<unsigned>(std::min<uint64_t>(
+        (now - stream_.epoch) / 1000, stream_last_ms)) : stream_.position;
+    fault_ = FaultSnapshot{now, now - last_heartbeat_, late_us, stream_.id, position, stream_.horizon,
+        stream_.size, stream_.size ? stream_.events[stream_.head].at : 0, kind, reason, stream_.size != 0};
+    fault_saved_ = true;
+}
+
+Error Controller::buffer_fault(Error reason, FaultKind kind, uint64_t late_us) {
+    save_fault(kind, reason, late_us);
     close_stream(StreamState::fault, Stop::buffer);
     error = reason;
     return reason;
+}
+
+std::optional<Pwm> Controller::cached_pwm(unsigned mhz) {
+    for (const auto& entry : pwm_cache_) {
+        if (entry.mhz && entry.mhz == mhz) {
+            ++timing.cache_hits;
+            return entry.pwm;
+        }
+    }
+    ++timing.cache_misses;
+    const auto began = driver_.now_us();
+    const auto plan = plan_pwm(clock_hz, mhz / 1000.0);
+    timing.pwm_us = std::max(timing.pwm_us, driver_.now_us() - began);
+    if (plan) {
+        pwm_cache_[cache_cursor_] = {mhz, *plan};
+        cache_cursor_ = (cache_cursor_ + 1) % pwm_cache_.size();
+    }
+    return plan;
 }
 
 void Controller::record(Error value) {
@@ -329,7 +405,7 @@ void Controller::record(Error value) {
 
 Error Controller::stream_command(const Command& command) {
     const auto& arg = command.args;
-    if (command.op == Op::caps || command.op == Op::bstat) return Error::none;
+    if (command.op == Op::caps || command.op == Op::bstat || command.op == Op::diag) return Error::none;
     if (command.op == Op::begin) {
         if (stream_.open() || active()) return Error::busy;
         stream_.id = stream_.id == 999999999 ? 1 : stream_.id + 1;
@@ -338,8 +414,12 @@ Error Controller::stream_command(const Command& command) {
         stream_.end_by_channel.fill(0);
         stream_.sealed = false;
         stream_.state = StreamState::filling;
+        fault_saved_ = false;
+        timing = {};
+        tick_seen_ = ready_seen_ = false;
         error = Error::none;
-        lease_ = driver_.now_us() + timeout_ms * 1000;
+        last_heartbeat_ = driver_.now_us();
+        lease_ = last_heartbeat_ + timeout_ms * 1000;
         return Error::none;
     }
     if (!stream_.open() || arg[0] != stream_.id) return Error::session;
@@ -366,7 +446,7 @@ Error Controller::stream_command(const Command& command) {
                 || at < stream_.end_by_channel[channel - 1])
             return buffer_fault(Error::order);
         if (stream_.size == stream_capacity) return buffer_fault(Error::buffer_full);
-        const auto pwm = plan_pwm(clock_hz, mhz / 1000.0);
+        const auto pwm = cached_pwm(mhz);
         if (!pwm) return buffer_fault(Error::pwm);
         const auto tail = (stream_.head + stream_.size) % stream_capacity;
         stream_.events[tail] = {at, channel, duration, *pwm};
@@ -395,15 +475,17 @@ void Controller::tick_stream(uint64_t now, bool start_ready) {
     if (stream_.position >= stream_.horizon) {
         stream_.position = stream_.horizon;
         if (stream_.sealed) close_stream(StreamState::done, Stop::complete);
-        else buffer_fault(Error::underrun);
+        else buffer_fault(Error::underrun, FaultKind::horizon);
         // Queued queries remain readable. Old playback frames fail the session check.
         return;
     }
     if (!start_ready || !stream_.size || stream_.events[stream_.head].at > stream_.position)
         return;
     const auto at = stream_.events[stream_.head].at;
-    if (elapsed_us > static_cast<uint64_t>(at) * 1000 + stream_late_us) {
-        buffer_fault(Error::underrun);
+    const auto late = elapsed_us - static_cast<uint64_t>(at) * 1000;
+    timing.start_late_us = std::max(timing.start_late_us, late);
+    if (late > stream_late_us) {
+        buffer_fault(Error::underrun, FaultKind::late, late);
         return;
     }
     Mask mask = 0;
@@ -413,7 +495,7 @@ void Controller::tick_stream(uint64_t now, bool start_ready) {
         auto& channel = channels[index];
         const auto end = stream_.epoch + static_cast<uint64_t>(event.at + event.duration) * 1000;
         if (channel.state != State::idle || now >= end) {
-            buffer_fault(Error::underrun);
+            buffer_fault(Error::underrun, FaultKind::event, late);
             return;
         }
         driver_.prepare(index, event.pwm);

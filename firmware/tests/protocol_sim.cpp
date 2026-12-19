@@ -11,8 +11,14 @@ public:
     uint64_t clock{};
     Mask energized{}, playing{};
     unsigned starts{};
+    std::array<unsigned, channel_count> notes{};
     void prepare(unsigned channel, const Pwm&) override { energized |= 1u << channel; }
-    void start(Mask mask) override { playing |= mask; ++starts; }
+    void start(Mask mask) override {
+        playing |= mask;
+        ++starts;
+        for (unsigned i = 0; i < channel_count; ++i)
+            if (mask & (1u << i)) ++notes[i];
+    }
     void stop(Mask mask) override { playing &= ~mask; energized &= ~mask; }
     void set_direction(unsigned, bool) override {}
     uint64_t now_us() const override { return clock; }
@@ -33,12 +39,28 @@ int main() {
                 controller.tick();
             }
             std::cout << "OK" << std::endl;
+        } else if (input.rfind("@GAP ", 0) == 0) {
+            // Jump to absolute microseconds without servicing the scheduler in between.
+            const auto target = std::stoull(input.substr(5));
+            if (target < driver.clock) return 3;
+            driver.clock = target;
+            controller.tick(false);
+            std::cout << "OK" << std::endl;
+        } else if (input == "@TICK") {
+            controller.tick();
+            std::cout << "OK" << std::endl;
         } else if (input == "@DROP") {
             controller.disconnected();
             reader.reset();
             std::cout << "OK" << std::endl;
+        } else if (input == "@TX_FULL") {
+            controller.record(Error::tx_overflow);
+            std::cout << "OK" << std::endl;
         } else if (input == "@MEASURE") {
             std::cout << driver.energized << ' ' << driver.playing << ' ' << driver.starts << std::endl;
+        } else if (input == "@COUNTS") {
+            for (auto count : driver.notes) std::cout << count << ' ';
+            std::cout << std::endl;
         } else {
             for (const char byte : input) reader.push(byte);
             char response[response_buffer_size];

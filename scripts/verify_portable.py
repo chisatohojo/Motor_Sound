@@ -62,7 +62,8 @@ def verify(archive, report, previous=None):
             result = launch(executable, smoke, parent, env, wav)
             assert result["frozen"] and result["python_dll"] and result["preview"]
             assert result["voices"] == 3 and result["samples"] == 13 and result["connection_error_shown"]
-            assert result["version"] == "0.6.0" and set(result["audio_preview_notes"]) == {60, 69, 76}
+            assert result["version"] == "0.6.1" and set(result["audio_preview_notes"]) == {60, 69, 76}
+            assert result["log_exported"] and result["ports"] == 0
             assert 69 in result["ai_notes"] and result["ai_events"] >= 1
             assert result["audio_tab"] == "リアルタイム音声" and "A4" in result["audio_preview_label"]
             records.append(result)
@@ -80,7 +81,7 @@ def verify(archive, report, previous=None):
             old_record = launch(original / executable.name, parent / "旧版結果.json", parent, env)
             shutil.copytree(original / "data", updated / "data")
             new_record = launch(updated / executable.name, parent / "移行結果.json", parent, env)
-            assert old_record["version"] == "0.5.0" and new_record["version"] == "0.6.0"
+            assert old_record["version"] == "0.6.0" and new_record["version"] == "0.6.1"
             assert new_record["restored_memo"] == "日本語の保存確認" and new_record["voices"] == 3
             records.append({"upgrade_from": old_record["version"], "upgrade_to": new_record["version"],
                             "restored_memo": new_record["restored_memo"], "preview_voices": new_record["voices"]})

@@ -60,13 +60,13 @@ def publish(stage, dist):
     for doc in ("PLAYER.md", "SWEEP.md", "HARDWARE.md", "HARDWARE_TESTS.md", "PHASE5B_RESULTS.md",
                 "PHASE5B_TESTS.md", "PHASE4B_TESTS.md", "PLAYER_TESTS.md", "PHASE1_RESULTS.md",
                 "PHASE4A1_RESULTS.md", "PHASE4C_TESTS.md", "REALTIME_AUDIO.md", "PROTOCOL.md",
-                "AI_TRANSCRIPTION.md", "PHASE4D_TESTS.md", "PHASE4D_METRICS.md"):
+                "AI_TRANSCRIPTION.md", "PHASE4D_TESTS.md", "PHASE4D_METRICS.md", "PHASE4D1_TESTS.md"):
         shutil.copyfile(Path("docs") / doc, stage / "docs" / doc)
     (stage / "config").mkdir(exist_ok=True)
     shutil.copyfile("host/motor_sound/default_profiles.json", stage / "config/default_profiles.json")
     collect_licenses(stage / "licenses")
 
-    release = dist / "releases" / "v0.6.0"
+    release = dist / "releases" / "v0.6.1"
     latest = dist / "latest"
     release.mkdir(parents=True, exist_ok=True)
     latest.mkdir(parents=True, exist_ok=True)

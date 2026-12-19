@@ -30,7 +30,7 @@ enum class State { idle, pending, playing };
 const char* state_name(State state);
 
 enum class Op { ping, version, status, heartbeat, note, freq, sync, dir, stop,
-                caps, begin, add, advance, end, bstat, start, clear };
+                caps, begin, add, advance, end, bstat, start, clear, diag };
 
 struct Command {
     Op op{};
@@ -52,6 +52,7 @@ public:
     };
     Result push(char byte);
     void reset();
+    bool pending_stop() const;
 
 private:
     std::array<char, max_line> data_{};
@@ -90,6 +91,20 @@ struct StreamStatus {
     unsigned free{stream_capacity};
 };
 
+enum class FaultKind { horizon, late, event, rejected, timeout, usb };
+struct FaultSnapshot {
+    uint64_t time_us{}, heartbeat_age_us{}, late_us{};
+    unsigned id{}, position_ms{}, horizon_ms{}, queued{}, next_ms{};
+    FaultKind kind{};
+    Error error{};
+    bool has_next{};
+};
+
+struct Timing {
+    uint64_t tick_us{}, ready_us{}, add_us{}, pwm_us{}, status_us{}, start_late_us{};
+    unsigned rx_peak{}, tx_peak{}, tx_stalls{}, cache_hits{}, cache_misses{};
+};
+
 class Controller {
 public:
     Controller(MotorDriver& driver, uint32_t clock_hz, bool watchdog_reset, unsigned session_seed = 0);
@@ -98,6 +113,11 @@ public:
     void disconnected();
     void record(Error value);
     StreamStatus stream_status() const;
+    uint64_t now_us() const { return driver_.now_us(); }
+    const std::optional<FaultSnapshot>& first_fault() const { return fault_; }
+    Timing timing{};
+    const Stop boot_reason;
+    const unsigned boot_id;
 
     std::array<Channel, channel_count> channels{};
     Error error{Error::none};
@@ -128,12 +148,20 @@ private:
     Mask active() const;
     Error stream_command(const Command& command);
     void close_stream(StreamState state, Stop reason);
-    Error buffer_fault(Error reason);
+    Error buffer_fault(Error reason, FaultKind kind = FaultKind::rejected, uint64_t late_us = 0);
     void tick_stream(uint64_t now, bool start_ready);
+    void save_fault(FaultKind kind, Error reason, uint64_t late_us = 0);
+    std::optional<Pwm> cached_pwm(unsigned mhz);
 
     MotorDriver& driver_;
     Mask pending_sync_{};
     uint64_t lease_{};
+    uint64_t last_heartbeat_{}, last_tick_{}, last_ready_{};
+    bool tick_seen_{}, ready_seen_{}, fault_saved_{};
+    struct PwmCacheEntry { unsigned mhz{}; Pwm pwm{}; };
+    std::array<PwmCacheEntry, 32> pwm_cache_{};
+    unsigned cache_cursor_{};
+    std::optional<FaultSnapshot> fault_;
     Stream stream_;
 };
 }

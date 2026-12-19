@@ -81,3 +81,11 @@
 - FFT 作業領域縮小後に5素材の MUSIC・QUALITY のオフライン Note F1 が変更前と一致することを確認。全回帰は C++ 22/22、Python 157/157 PASS。
 - 2026-12-15 に Windows x64 0.6.0 を生成。ZIP は73,210,811バイト、SHA-256 `a8418f1ae49a84c77b9a68697f78432d4935c1cf76e9de4b80ec8ea54bbf1d2a`。日本語パスで展開し、外部 Python なしの起動、MIDI・FFT プレビュー、同梱モデルでのローカル採譜、0.5.0 からの `data/` 移行を検証した。配布物は `dist/releases/v0.6.0/` と `dist/latest/`、無出力プレビューの画面は `artifacts/gui-phase4d-ai.png`。[配布版](PORTABLE.md)
 - FW 0.3.0、既存 UF2、ローカルプロファイル、0.4.0・0.5.0 配布物のハッシュは前回と一致。残件は Phase 4D の実機演奏・聴感評価、実録音での評価、別の Windows PC での起動。[Phase 4D 実機確認](PHASE4D_TESTS.md)
+
+## 2026-12-19 Phase 4D.1 MIDI・AI遅延演奏の停止対策
+
+- 既存FW・Player 0.6.0の成果物は `artifacts/phase4d1-baseline-9cdc672/` に SHA-256 付きで退避。ローカル設定とユーザーの追加MIDIを保持した。
+- 旧FWの再現では、開始遅延10,001 µs、先行枯渇、ハートビート失効が、後続の拒否・STOP後に同じ STATUS を返した。FW 0.3.1 は発生時のキューと初発理由を `DIAG` で取得できる。実機での直接原因は未確定。
+- PWM探索の整数化と固定32件のキャッシュ、USBのコマンド処理量の制限、ホストのハートビートと照会間隔の調整を実装。停止期限・出力制限・旧セッション失効を維持した。
+- C++ 23/23、Python 188/188 PASS。サンプル12は旧・新とも3台と仮想4台を各10回完走。新版は意図しない停止・採用音の欠落・重複・旧セッション混入が各0件。FAST・MUSIC・QUALITY の合成音源試験と MUSIC 設定の30分連続模擬転送を完走した。
+- Pico 2 Release の UF2・ELF・MAP と SHA-256 は `artifacts/fw-0.3.1/`。Windows x64 ZIP は `dist/releases/v0.6.1/` と `dist/latest/` に配置。73,216,701バイト、SHA-256 `94396f4d064ea21dcd5c360b945bc9ee4d3ed229e96dade2fc36502a2572d671`。日本語パスの展開版で MIDI・FFT プレビュー、合成 WAV の AI 採譜、0.6.0 設定移行、模擬エラーのログ出力を確認した。残件はユーザー実機再試験。[再試験・互換性・測定結果](PHASE4D1_TESTS.md)

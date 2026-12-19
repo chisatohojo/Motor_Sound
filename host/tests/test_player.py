@@ -210,7 +210,8 @@ def test_stream_reports_underrun_and_link_error(player):
     engine.play(False)
     engine.update()
     clock.now = 1.5
-    with pytest.raises(DeviceError, match="UNDERRUN"):
+    # The worker stops the device before querying retained fault details.
+    with pytest.raises(DeviceError, match="BSTAT=fault"):
         engine.update()
     engine.stop(emergency=True)
     assert board.commands[-1] == "STOP"

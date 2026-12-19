@@ -12,7 +12,7 @@ inline constexpr char firmware_version[] = "0.2.0";
 inline constexpr MotorPins motor_pins[] = {
     {0, 1, 2, 0}, {4, 5, 6, 2}, {8, 9, 10, 4}, {12, 13, 14, 6}
 };
-inline constexpr char firmware_version[] = "0.3.0";
+inline constexpr char firmware_version[] = "0.3.1";
 #endif
 inline constexpr unsigned channel_count = sizeof(motor_pins) / sizeof(motor_pins[0]);
 constexpr bool valid_pins() {

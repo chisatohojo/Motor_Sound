@@ -1,6 +1,7 @@
 #include "control.hpp"
 #include "protocol.hpp"
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
@@ -83,6 +84,60 @@ void pwm() {
     CHECK(!plan_pwm(150000000, std::numeric_limits<double>::quiet_NaN()));
 }
 
+std::optional<Pwm> exhaustive_pwm(unsigned clock, double hz) {
+    std::optional<Pwm> best;
+    const double cycles16 = clock * 16.0;
+    for (unsigned phase = 0; phase < 2; ++phase) {
+        for (unsigned div = phase ? 17 : 16; div <= 4095; div += phase ? 1 : 16) {
+            if (phase && div % 16 == 0) continue;
+            const double ideal = cycles16 / (div * hz);
+            if (ideal > 65537 || ideal < 2) continue;
+            const auto base = static_cast<unsigned>(ideal);
+            for (unsigned counts = base; counts <= base + 1; ++counts) {
+                if (counts > 65536 || (counts / 2) * uint64_t(div / 16) * 1000000 < uint64_t(clock) * edge_guard_us)
+                    continue;
+                const double actual = cycles16 / (div * counts);
+                if (!best || std::abs(actual - hz) < std::abs(best->actual - hz))
+                    best = Pwm{div, counts - 1, counts / 2, hz, actual};
+            }
+        }
+        if (best && best->actual == hz) break;
+    }
+    return best;
+}
+
+void pwm_equivalence() {
+    std::vector<double> frequencies{50, 50.001, 999.999, 1000};
+    for (unsigned midi = 0; midi <= 127; ++midi) {
+        const auto hz = midi_hz(midi);
+        if (hz >= min_hz && hz <= max_hz) frequencies.push_back(hz);
+    }
+    uint32_t seed = 901;
+    for (unsigned i = 0; i < 1500; ++i) {
+        seed = seed * 1664525u + 1013904223u;
+        frequencies.push_back((50000 + seed % 950001) / 1000.0);
+    }
+    for (auto clock : {125000000u, 150000000u}) {
+        for (auto hz : frequencies) {
+            const auto old = exhaustive_pwm(clock, hz);
+            const auto next = plan_pwm(clock, hz);
+            CHECK(old && next);
+            CHECK(old->div16 == next->div16 && old->top == next->top && old->level == next->level);
+        }
+    }
+    const auto measure = [&frequencies](auto planner) {
+        const auto began = std::chrono::steady_clock::now();
+        unsigned checksum = 0;
+        for (auto hz : frequencies) checksum += planner(150000000, hz)->top;
+        return std::make_pair(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - began).count(), checksum);
+    };
+    const auto old = measure(exhaustive_pwm), next = measure(plan_pwm);
+    CHECK(old.second == next.second);
+    std::cout << "native " << frequencies.size() << " inputs old_us=" << old.first
+              << " new_us=" << next.first << '\n';
+}
+
 void limits() {
     Command parsed;
     CHECK(parse("FREQ 1 50 1", parsed) == Error::none);
@@ -116,6 +171,12 @@ void parser() {
 
 void framing() {
     LineReader line;
+    for (auto byte : std::string_view(" STOP \r")) line.push(byte);
+    CHECK(line.pending_stop());
+    CHECK(line.push('\n').ready && !line.pending_stop());
+    for (auto byte : std::string_view("STA")) line.push(byte);
+    CHECK(!line.pending_stop());
+    line.reset();
     for (unsigned i = 0; i < max_line; ++i) CHECK(!line.push(' ').ready);
     CHECK(!line.push('\r').ready);
     const auto full = line.push('\n');
@@ -427,7 +488,8 @@ void four_status() {
 
 int main(int argc, char** argv) {
     const struct { std::string_view name; void (*test)(); } tests[] = {
-        {"midi", midi}, {"pwm", pwm}, {"limits", limits}, {"parser", parser}, {"framing", framing},
+        {"midi", midi}, {"pwm", pwm}, {"pwm_equivalence", pwm_equivalence}, {"limits", limits},
+        {"parser", parser}, {"framing", framing},
         {"independent", independent}, {"sync", sync}, {"timing", timing}, {"stop", stop},
         {"timeout", timeout}, {"disconnect", disconnect}, {"recovery", recovery},
         {"stream_buffer", stream_buffer}, {"stream_order", stream_order}, {"stream_sync", stream_sync},

@@ -165,7 +165,7 @@ class App:
         self.diagnostic_running = False
         self.test_active = None
         self.seek_drag = False
-        self.logs = []
+        self.logs = deque(maxlen=2000)
         profile_error = ""
         try:
             self.profiles = load_profiles(profile_path)
@@ -682,8 +682,9 @@ class App:
         self.error.set(line)
         self.append_log(line)
 
-    def export_logs(self):
-        path = filedialog.asksaveasfilename(defaultextension=".log", initialfile=f"motor_sound_{stamp()}.log")
+    def export_logs(self, path=None):
+        if path is None:
+            path = filedialog.asksaveasfilename(defaultextension=".log", initialfile=f"motor_sound_{stamp()}.log")
         if path:
             try:
                 Path(path).write_text("\n".join(self.logs) + "\n", encoding="utf-8")
@@ -882,7 +883,7 @@ class App:
         for row in rows:
             self.track_table.insert("", "end", values=row)
         self.ready = bool(arrangement.tones)
-        self.worker.submit("load", arrangement, song.duration_us, profiles, rate)
+        self.worker.submit("load", arrangement, song.duration_us, profiles, rate, song.name)
         self.frame = Frame("idle", 0)
         self.draw(force=True)
         self.refresh_controls()
@@ -1471,16 +1472,15 @@ def main(argv=None):
 
 def portable_smoke(root, report, audio_path=None):
     from traceback import format_exception
-    from serial.tools import list_ports
     from .device import DeviceError
 
-    # This path probes OS port enumeration and exercises an injected connection failure.
+    # Exercise an injected connection failure without enumerating or opening physical ports.
     def missing_port(*_):
         raise DeviceError("模擬接続エラー")
 
-    worker = Worker(connector=missing_port)
+    worker = Worker(connector=missing_port, ports=lambda: ())
     app = App(root, preview=True, profile_path=DATA / "motor_profiles.local.json", worker=worker)
-    ports = len(list_ports.comports())
+    ports = 0
     sample = SAMPLE_DIR / "09_quartet.mid"
     app.load(sample)
     stage = 0
@@ -1494,6 +1494,9 @@ def portable_smoke(root, report, audio_path=None):
         completed = True
         if error:
             result["error"] = error
+        log_file = report.with_suffix(".log")
+        app.export_logs(log_file)
+        result["log_exported"] = log_file.is_file() and "模擬接続エラー" in log_file.read_text(encoding="utf-8")
         atomic_write(report, json.dumps(result, ensure_ascii=False).encode())
         app.close()
 
