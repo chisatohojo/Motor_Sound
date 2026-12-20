@@ -77,6 +77,19 @@ int handle_line(Controller& control, LineReader::Result line, char* buffer, std:
         return std::snprintf(buffer, capacity, "ERR %s\n", error_name(error));
     }
     switch (command.op) {
+    case Op::vcaps:
+        return std::snprintf(buffer, capacity, "OK VCAPS 1 H1 PULSE %u %u %u\n",
+                             Vcm::max_ms, Vcm::rest_ms, Vcm::wake_us);
+    case Op::vstatus: {
+        const auto& v = control.h1;
+        return std::snprintf(buffer, capacity, "OK VSTATUS %u %s %u %u %u %s\n",
+                             v.key(), v.state_name(), v.direction(), v.width(), v.remaining_ms(), v.reason());
+    }
+    case Op::varm: return std::snprintf(buffer, capacity, "OK VARM %u\n", control.h1.key());
+    case Op::vpulse: return std::snprintf(buffer, capacity, "OK VPULSE\n");
+    case Op::vstop: return std::snprintf(buffer, capacity, "OK VSTOP\n");
+    case Op::vdisarm: return std::snprintf(buffer, capacity, "OK VDISARM\n");
+    case Op::vtone: return -1;  // Rejected in execute().
     case Op::ping:
         return std::snprintf(buffer, capacity, "OK PONG Motor_Sound %u\n", protocol_version);
     case Op::version:

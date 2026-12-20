@@ -130,8 +130,8 @@ class AudioPanel:
                      for p in self.app.active_profiles())
 
     def start(self):
-        if self.app.studio_panel.audio_busy:
-            self.status.set("AI採譜・編曲の録音・試聴を停止してください")
+        if self.app.studio_panel.audio_busy or self.app.hdd.busy:
+            self.status.set("録音・試聴・HDD 診断を停止してください")
             return
         if self.busy or self.closing_session is not None or self.app.diagnostic_running or self.app.pending_analysis:
             return
@@ -159,7 +159,7 @@ class AudioPanel:
             self.app.worker.submit("realtime_start", self.session, profiles)
             self.status.set("発音待機中…")
         else:
-            self.status.set("FW 0.3.0 または 0.3.1 の Pico に接続してください。")
+            self.status.set("FW 0.3.0、0.3.1、0.4.0 の Pico に接続してください。")
             return
         self.armed = True
 

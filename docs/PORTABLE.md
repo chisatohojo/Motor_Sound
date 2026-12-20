@@ -1,4 +1,6 @@
-# Motor_Sound Player 0.7.0 Portable for Windows x64
+# Motor_Sound Player 0.8.0 Portable for Windows x64
+
+「HDD制御」では PC プレビューと、FW 0.4.0 の H1 単発診断が使えます。初期状態は無効です。0.7.0 からは別フォルダーに展開し、両アプリを閉じた状態で旧 data をコピーしてください。[配線・操作・実機試験・復旧](docs/PHASE6A_TESTS.md)
 
 ZIP を書き込み可能なフォルダーに展開し、Motor_Sound_Player.exe を起動します。_internal と samples は exe と同じフォルダーに置きます。Python、VS Code、Pico SDK のインストールは不要です。
 

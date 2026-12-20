@@ -107,3 +107,13 @@
 - 0.7.0 Windows x64 を生成し、日本語パスの展開・外部 Python なしの起動・0.6.1 の設定移行・旧 OFFLINE・Studio 採譜および試聴 WAV 生成を確認。ZIP 73,507,676 バイト、SHA-256 `526f60528dd35307999b085889d4b467e225f331241349892115799d90e4c3db`。v0.7.0 と latest に配置した。
 - FW 0.3.1 Release の UF2・ELF・MAP は退避した基準版と SHA-256 が一致。比較用の自作カノンは `samples/studio_comparison/`。GUI 画像は `artifacts/gui-phase4e-studio.png`。[計測と未達項目](PHASE4E_METRICS.md) · [操作](OFFLINE_STUDIO.md) · [実機比較手順](PHASE4E_TESTS.md)
 - 未実施は実機聴感、実デスクトップ録音、CUDA 推論と VRAM ピーク、M4 交換後の確認。旧評価17曲では採譜精度は旧 QUALITY と同じで、3MG のベース再現率は要改善。
+
+## 2026-12-20 Phase 6A ｜ H1 単発診断・PC 波形プレビュー
+
+- 基準 `81a9ef8` の FW 0.3.1 UF2・ELF・MAP と Player 0.7.0 ZIP を `artifacts/phase6a-baseline-81a9ef8/` に退避し、SHA-256 を照合した。復旧時は H1 を回路から外してから旧 FW に戻す。[配線表・操作・試験・復旧](PHASE6A_TESTS.md)
+- FW 0.4.0 は GP18/19/20 に PIO0 を使用。STEP の 4 スライス、ピン、CAPS、128 件の予約を維持。H1 は初期無効、単発ごとに明示許可、2 ms 復帰待ち、1～5 ms の片方向出力、終了から最低 1000 ms 休止。手動操作のみで、STEP 演奏中は排他。STOP、切断、期限切れ、異常で予約と許可を破棄。[プロトコル](PROTOCOL.md)
+- Player 0.8.0 の「HDD制御」に単発診断、状態と理由、通信ログ、PC 専用の正負波形・試聴・評価 CSV を追加。画像は `artifacts/gui-phase6a-hdd.png` と `artifacts/gui-phase6a-small.png`。旧 FW では H1 の実機操作のみ無効。
+- `scripts/test.ps1` は C++ 29/29、Python 227/227 合格（追加 6 件・19 件、スキップなし）。模擬時計・GPIO で起動、復帰中断、方向、幅と休止境界、旧キー、重複、異常停止、GUI 終了、周期・正負対称性を確認。サンプル12の模擬転送は3台 2,304 音、仮想4台 3,072 音を各10回完走し、採用音の転送欠落・重複・旧セッション混入・意図しない停止は各0件。AI 採譜と編曲の回帰も合格。
+- `scripts/build.ps1` で Pico 2 Release を生成。`artifacts/fw-0.4.0/` の UF2（108,032 バイト）の SHA-256 は `a7dec73e0fbf923f9dc7c6683d72a3922839e2253512dec1ad1c41243c3ef2b3`。ELF・MAP を含む一覧は同じ場所の SHA256SUMS.txt。
+- `scripts/build_portable.ps1` で Windows x64 ZIP（73,533,486 バイト）を生成。v0.8.0 と latest の SHA-256 は共に `0d354ea38d5d29078c8737e40e9d92ab66bd4ecbb603c5cce4510da14a361a25`。PyInstaller に pycparser と SciPy の hidden import 警告あり。日本語パスに展開し、外部 Python なしでの起動、同梱13曲、H1 模擬スイープ12段、合成音 FFT・AI・Studio、ログ出力、0.7.0 からの設定コピーを確認した。検証記録は `artifacts/phase6a-portable-smoke.json`。
+- 実機 H01～H04 は全件未実施。COM 接続、書き込み、電源操作、励磁、演奏、スピーカー出力は行っていない。モジュールの STBY 極性・検出抵抗、実電流、機械的可動域、ヘッド接触、電気波形、温度、音響特性は未確認。M4 は交換と Q08 再試験まで無効。S1 は未接続の前提。

@@ -108,8 +108,8 @@ class AiPanel:
         Thread(target=scan, daemon=True).start()
 
     def start(self):
-        if self.app.studio_panel.audio_busy:
-            self.state.set("AI採譜・編曲の録音・試聴を停止してください")
+        if self.app.studio_panel.audio_busy or self.app.hdd.busy:
+            self.state.set("録音・試聴・HDD 診断を停止してください")
             return
         if self.busy or self.closing_session or self.app.diagnostic_running or self.app.pending_analysis:
             return
@@ -132,7 +132,7 @@ class AiPanel:
             return
         preview = self.app.preview.get()
         if not preview and not self.app.connected:
-            self.state.set("FW 0.3.0 または 0.3.1 の Pico に接続してください。")
+            self.state.set("FW 0.3.0、0.3.1、0.4.0 の Pico に接続してください。")
             return
         if not any(p.enabled for p in source.profiles):
             self.state.set("使用できるモーターがありません。")

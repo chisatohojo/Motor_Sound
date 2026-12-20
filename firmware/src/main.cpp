@@ -2,6 +2,8 @@
 
 #include "hardware/clocks.h"
 #include "hardware/pwm.h"
+#include "hardware/pio.h"
+#include "vcm.pio.h"
 #include "hardware/watchdog.h"
 #include "pico/rand.h"
 #include "pico/stdlib.h"
@@ -26,6 +28,20 @@ class PicoMotors final : public MotorDriver {
 public:
     PicoMotors() {
         for (auto pin : pins) output(pin.enable, true);
+        output(h1_sleep, false);
+        output(h1_ain1, false);
+        output(h1_ain2, false);
+        sm_ = pio_claim_unused_sm(pio0, true);
+        offset_ = pio_add_program(pio0, &vcm_shot_program);
+        auto config = vcm_shot_program_get_default_config(offset_);
+        sm_config_set_set_pins(&config, h1_ain1, 3);
+        sm_config_set_out_pins(&config, h1_ain1, 3);
+        sm_config_set_out_shift(&config, true, false, 32);
+        sm_config_set_clkdiv(&config, clock_get_hz(clk_sys) / 1000000.0f);
+        pio_sm_init(pio0, sm_, offset_, &config);
+        pio_sm_set_pins_with_mask(pio0, sm_, 0, 7u << h1_ain1);
+        pio_sm_set_consecutive_pindirs(pio0, sm_, h1_ain1, 3, true);
+        for (unsigned pin = h1_ain1; pin <= h1_sleep; ++pin) pio_gpio_init(pio0, pin);
         for (auto pin : pins) {
             output(pin.step, false);
             output(pin.dir, false);
@@ -71,7 +87,29 @@ public:
 
     uint64_t now_us() const override { return time_us_64(); }
 
+    void sleep_bridge() override {
+        pio_sm_set_enabled(pio0, sm_, false);
+        pio_sm_restart(pio0, sm_);
+        pio_sm_exec(pio0, sm_, pio_encode_set(pio_pins, 0));
+        pio_sm_clear_fifos(pio0, sm_);
+        pio_sm_exec(pio0, sm_, pio_encode_jmp(offset_));
+    }
+
+    void wake_bridge() override {
+        pio_sm_exec(pio0, sm_, pio_encode_set(pio_pins, 4));
+    }
+
+    void one_shot(bool reverse, unsigned width_us) override {
+        pio_sm_put(pio0, sm_, Vcm::shot_word(reverse, width_us));
+        pio_sm_set_enabled(pio0, sm_, true);
+    }
+
+    bool pulse_finished() const override {
+        return pio_sm_is_tx_fifo_empty(pio0, sm_) && pio_sm_get_pc(pio0, sm_) == offset_;
+    }
+
 private:
+    unsigned sm_{}, offset_{};
     static uint32_t slice_mask(Mask mask) {
         uint32_t result = 0;
         for (unsigned i = 0; i < channel_count; ++i)
@@ -112,7 +150,8 @@ public:
             break;
         }
         // An already queued STOP must be processed before starting another note.
-        if (control_.tick(tud_cdc_available() == 0 && !reader_.pending_stop())) discard_input();
+        const bool pending = reader_.pending_stop() || (control_.h1.active() && reader_.partial());
+        if (control_.tick(tud_cdc_available() == 0 && !pending)) discard_input();
         send();
     }
 

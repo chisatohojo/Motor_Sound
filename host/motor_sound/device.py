@@ -14,7 +14,8 @@ MAX_LINE = 96
 MAX_REPLY = 1536
 REPLY_TIMEOUT = 0.45
 Logger = Callable[[str, str], None]
-REALTIME_FIRMWARE = ("0.3.0", "0.3.1")
+DIAG_FIRMWARE = ("0.3.1", "0.4.0")
+REALTIME_FIRMWARE = ("0.3.0", *DIAG_FIRMWARE)
 
 
 class DeviceError(Exception):

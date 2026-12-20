@@ -48,7 +48,7 @@ def test_playlist_advances_and_finishes_idle(gui, tmp_path):
     root, app, first, second = prepare(gui, tmp_path)
     assert [app.tabs.tab(tab, "text") for tab in app.tabs.tabs()] == [
         "プレーヤー", "楽曲ライブラリ", "編曲・トラック割り当て", "モーター設定・スイープ", "診断・ログ",
-        "リアルタイム音声", "AI採譜・編曲",
+        "リアルタイム音声", "AI採譜・編曲", "HDD制御",
     ]
     app.start_playlist((first, second))
     pump(root, lambda: app.queue_token is None and app.song_key == second)

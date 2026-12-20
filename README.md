@@ -1,8 +1,8 @@
 # Motor_Sound
 
-**Motor_Sound Player 0.7.0** は Windows x64 で、デスクトップ音声の可逆録音、オフライン採譜、モーター数別の編曲と比較試聴に対応します。既存の MIDI、FFT、AI 遅延演奏も使用できます。FW 0.3.1 との組み合わせで停止の初発理由をログに保存できます。[配布版の使い方](docs/PORTABLE.md) · [AI採譜・編曲](docs/OFFLINE_STUDIO.md) · [Phase 4D.1 実機結果](docs/PHASE4D1_RESULTS.md)
+**Motor_Sound Player 0.8.0** と **Pico 2 FW 0.4.0** は「HDD制御」に H1 ボイスコイルの単発診断を追加しました。H1 は初期無効で、1 回ごとに有効化が必要です。音階・交互駆動・打楽器・連続音・スイープは PC プレビュー専用です。**実機未試験**のため、まず [配線表と段階別の試験・復旧手順](docs/PHASE6A_TESTS.md) を確認してください。
 
-Pico 2 と A4988 最大4台でステッピングモーターを駆動する、Floppotron 風の機械式楽器です。Windows の **Motor_Sound Player** は FW 0.2.0 の2ch と FW 0.3.0／0.3.1 の4ch に対応します。Pico は先行バッファと独立した PWM スライスで STEP を生成します。
+Pico 2 と A4988 最大4台でステッピングモーターを駆動する機械式楽器です。Windows x64 版は FW 0.2.0 の2ch、0.3.0／0.3.1／0.4.0 の4ch に対応し、MIDI、FFT、AI 遅延演奏、デスクトップ音声の可逆録音、オフライン採譜と編曲・比較試聴が使えます。初発停止診断は 0.3.1／0.4.0 に対応します。[配布版の使い方](docs/PORTABLE.md) · [AI採譜・編曲](docs/OFFLINE_STUDIO.md) · [Phase 4D.1 実機結果](docs/PHASE4D1_RESULTS.md)
 
 Phase 1 は **12/12 PASS**、FW 0.2.0 は **16/16 PASS**。Phase 4B の B01〜B11 は **11/11 PASS** です。Phase 5B の4台試験は **19/20 PASS** で、M4 の異音による Q08 を再確認予定です。現行運用は M1〜M3 の3台です。[Phase 4B 実機結果](docs/PHASE4B_TESTS.md) · [Phase 5B 実機結果](docs/PHASE5B_RESULTS.md)
 

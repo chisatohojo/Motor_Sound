@@ -81,7 +81,7 @@ def native_rig(channels, *, executable=None):
                     sleep=lambda seconds: wire.advance(max(1, round(seconds * 1000))))
     try:
         version = device.identify()
-        firmware = "0.2.0" if channels == 2 else "0.3.0" if executable else "0.3.1"
+        firmware = "0.2.0" if channels == 2 else "0.3.0" if executable else "0.4.0"
         assert version.firmware == firmware and version.protocol == 1
         player = Player(clock=device.clock)
         player.device, player.caps = device, capabilities(device)

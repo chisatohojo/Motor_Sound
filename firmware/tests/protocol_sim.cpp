@@ -22,6 +22,16 @@ public:
     void stop(Mask mask) override { playing &= ~mask; energized &= ~mask; }
     void set_direction(unsigned, bool) override {}
     uint64_t now_us() const override { return clock; }
+    uint64_t off{};
+    unsigned bridge{}, pulses{};
+    void sleep_bridge() override { bridge = 0; }
+    void wake_bridge() override { bridge = 4; }
+    void one_shot(bool reverse, unsigned width) override {
+        bridge = reverse ? 6 : 5;
+        off = clock + width;
+        ++pulses;
+    }
+    bool pulse_finished() const override { return clock >= off; }
 };
 }
 
@@ -56,6 +66,8 @@ int main() {
         } else if (input == "@TX_FULL") {
             controller.record(Error::tx_overflow);
             std::cout << "OK" << std::endl;
+        } else if (input == "@H1") {
+            std::cout << driver.bridge << ' ' << driver.pulses << std::endl;
         } else if (input == "@MEASURE") {
             std::cout << driver.energized << ' ' << driver.playing << ' ' << driver.starts << std::endl;
         } else if (input == "@COUNTS") {

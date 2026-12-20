@@ -1,6 +1,7 @@
 #pragma once
 
 #include "phase1.hpp"
+#include "vcm.hpp"
 
 #include <array>
 #include <optional>
@@ -30,7 +31,8 @@ enum class State { idle, pending, playing };
 const char* state_name(State state);
 
 enum class Op { ping, version, status, heartbeat, note, freq, sync, dir, stop,
-                caps, begin, add, advance, end, bstat, start, clear, diag };
+                caps, begin, add, advance, end, bstat, start, clear, diag,
+                vcaps, vstatus, varm, vdisarm, vpulse, vstop, vtone };
 
 struct Command {
     Op op{};
@@ -53,6 +55,7 @@ public:
     Result push(char byte);
     void reset();
     bool pending_stop() const;
+    bool partial() const { return size_ || invalid_ || overflow_ || cr_; }
 
 private:
     std::array<char, max_line> data_{};
@@ -62,7 +65,7 @@ private:
     bool overflow_{};
 };
 
-class MotorDriver {
+class MotorDriver : public VcmDriver {
 public:
     virtual ~MotorDriver() = default;
     virtual void prepare(unsigned channel, const Pwm& pwm) = 0;
@@ -123,6 +126,7 @@ public:
     Error error{Error::none};
     Stop last_stop;
     const uint32_t clock_hz;
+    Vcm h1;
 
 private:
     struct Event {

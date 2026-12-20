@@ -13,6 +13,12 @@ Windows PC は USB CDC 経由で Pico 2（RP2350 ARM Cortex-M33）に指令を�
 
 各 PWM スライスの A/B 出力はカウンタと分周を共有します。独立した発音周波数が必要なチャンネルは別スライスに割り当てます。[Pico 2 ピン配置](https://pip-assets.raspberrypi.com/categories/1005-raspberry-pi-pico-2/documents/RP-008301-DS-1-Pico-2-Pinout.pdf) · [Pico SDK PWM API](https://www.raspberrypi.com/documentation/pico-sdk/hardware.html#hardware_pwm)
 
+## H1 ボイスコイル（FW 0.4.0）
+
+[配線表と試験順序](PHASE6A_TESTS.md) を先に確認してください。GP18/19/20 は DRV8833 AIN1/AIN2/nSLEEP 専用で、PIO0 の 1 ステートマシンで同期更新します。PWM スライスを割り当てないため、上記の STEP 4 系統とは競合しません。起動時は nSLEEP を先に LOW にし、両 A 入力と PIO 出力も LOW に初期化してから端子機能を切り替えます。リセット中のスリープには外部プルダウンが必要です。
+
+H1 は STEP のチャンネル数やプロファイルに含めません。将来の複数 HDD、S1、STEP 8 台、複数 Pico 同期や MIDI / AI 打楽器割り当ては未実装です。S1 候補は三相 Y 結線（各相 1 Ω、相間 2 Ω、中性点特定済み、DRV8311H 到着待ち）で、今回は接続しません。
+
 ## 電源・ドライバ
 
 - Pico 2 は USB 給電。A4988 の VDD は 3.3 V、VMOT は 12 V、GND は共通。各 VMOT の直近に 100 µF 電解コンデンサを接続します。

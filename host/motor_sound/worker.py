@@ -8,7 +8,8 @@ from serial.tools import list_ports
 
 from .ai_stream import AiOutput
 from .audio_live import RealtimeOutput
-from .device import DeviceError, NoCommunication, REALTIME_FIRMWARE, connect
+from .device import DeviceError, NoCommunication, DIAG_FIRMWARE, REALTIME_FIRMWARE, connect
+from .vcm import BridgeSession
 from .diagnostics import audition_scale, hardware_test, require_idle, sweep
 from .player import Player, capabilities
 
@@ -31,6 +32,8 @@ class Worker:
         self.player = Player(self.log)
         self.play_token = None
         self.realtime = None
+        self.bridge = None
+        self._h1_pending = False
         self.preview = False
         self.connected_port = None
         self._firmware_alerts = None
@@ -48,6 +51,19 @@ class Worker:
         with self._guard:
             if self.closed.is_set():
                 return False
+            if job in ("h1_arm", "h1_pulse"):
+                if (self._h1_pending or self._operation or self._jobs or self.preview
+                        or self.realtime is not None or self.player.window is not None):
+                    return False
+                self._h1_pending = True
+            elif job in ("h1_stop", "h1_disarm"):
+                self._jobs = deque(entry for entry in self._jobs if entry[0] not in ("h1_arm", "h1_pulse"))
+                self._h1_pending = False
+            elif job in ("play", "pause", "seek", "speed", "ai_start", "realtime_start", *OPERATIONS):
+                if self._h1_pending or (self.bridge and self.bridge.active):
+                    return False
+            if job in ("close", "mode", "disconnect", "stop"):
+                self._h1_pending = False
             if job in OPERATIONS and (self._operation or any(item[0] in OPERATIONS for item in self._jobs)):
                 return False
             if job == "close":
@@ -83,16 +99,21 @@ class Worker:
         self.connected_port = getattr(device.wire, "port", port or "Pico 2")
         try:
             self.player.caps = capabilities(device)
-            if device.version.firmware == "0.3.1":
+            if device.version.firmware in DIAG_FIRMWARE:
                 self._firmware_boot = json.loads(device.command("DIAG"))["boot_id"]
         except DeviceError as exc:
             raise DeviceError(f"FW {device.version.firmware} · {exc}") from exc
         except (ValueError, KeyError, TypeError) as exc:
-            raise DeviceError("FW 0.3.1 の DIAG 応答が不正です。") from exc
+            raise DeviceError("DIAG 応答が不正です。") from exc
+        bridge = BridgeSession(device, self.emit, self.log)
+        if bridge.probe():
+            self.bridge = bridge
         self.log(f"{self.connected_port} 接続 · FW {device.version.firmware}")
         self.emit("connection", (self.connected_port, device.version.firmware, self.player.caps.channels))
+        self.emit("h1", (bridge.identity, bridge.status) if self.bridge else None)
 
     def _disconnect(self, *, stopped=False):
+        self.bridge = None
         self._end_realtime()
         self.play_token = None
         device = self.player.device
@@ -159,7 +180,7 @@ class Worker:
             self.log(f"演奏診断 · mode={mode} {setting} channels={channels} FW={version} sid={sid} 直接検知={origin} {incident}")
             self.log("直近の送受信（停止処理前）\n" + "\n".join(details))
             first = origin if origin in ("WASAPI", "AI", "FFT") else "不明"
-            if device and device.synced and version == "0.3.1":
+            if device and device.synced and version in DIAG_FIRMWARE:
                 try:
                     diagnostic = json.loads(device.command("DIAG"))
                     fault = diagnostic.get("fault")
@@ -181,6 +202,12 @@ class Worker:
             self.log(f"初発理由 · {first}")
 
         self._end_realtime(("error", incident))
+        if getattr(self, "bridge", None) and device and device.synced:
+            try:
+                self.bridge.refresh()
+            except (DeviceError, OSError, InterruptedError):
+                self.bridge = None
+                self.emit("h1", None)
         self.log(f"異常 · {incident}")
         self.emit("error", incident)
         if job == "connect" or isinstance(cause, NoCommunication) or (device and not device.synced):
@@ -235,6 +262,16 @@ class Worker:
 
     def _handle(self, job, args):
         player = self.player
+        if job.startswith("h1_"):
+            if self.preview or self.bridge is None:
+                self.emit("h1", None)
+                return
+            if self.realtime is not None or player.window is not None:
+                self.log("H1   演奏中の操作を拒否しました")
+                self.emit("h1", (self.bridge.identity, self.bridge.status))
+                return
+            self.bridge.operate(job, *args)
+            return
         if self.realtime is not None and job in ("load", "play", "pause", "seek", "speed", *OPERATIONS):
             # These operations require an explicit STOP before changing the output owner.
             return
@@ -265,7 +302,7 @@ class Worker:
                 return
             device = self._device()
             if device.version.firmware not in REALTIME_FIRMWARE:
-                raise DeviceError("リアルタイム演奏には FW 0.3.0 または 0.3.1 が必要です。")
+                raise DeviceError("リアルタイム演奏には FW 0.3.0、0.3.1、0.4.0 が必要です。")
             self.play_token = None
             player.stop(emergency=True)
             self._checkpoint()
@@ -286,6 +323,8 @@ class Worker:
             self.play_token = None
             try:
                 player.stop(emergency=True)
+                if self.bridge:
+                    self.bridge.refresh()
             finally:
                 self.emit("operation", None)
         elif job == "seek":
@@ -352,6 +391,8 @@ class Worker:
                 try:
                     if job is not None:
                         self._handle(job, args)
+                    if self.bridge and not self._cancel.is_set() and not self.realtime and self.player.window is None:
+                        self.bridge.service()
                     if self.realtime is not None and not self._cancel.is_set():
                         self.realtime.update()
                     frame = self.player.update() if not self._cancel.is_set() else None
@@ -383,6 +424,9 @@ class Worker:
                 except (DeviceError, OSError, ValueError) as exc:
                     self._recover(job, args, exc)
                 finally:
+                    if job in ("h1_arm", "h1_pulse"):
+                        with self._guard:
+                            self._h1_pending = False
                     if job in OPERATIONS:
                         with self._guard:
                             self._operation = False

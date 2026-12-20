@@ -16,7 +16,15 @@ Invoke-Checked $CMake @(
     "-DPython3_EXECUTABLE=$ProjectPython", "-Dpicotool_DIR=$Picotool",
     '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON'
 )
-Invoke-Checked $CMake @('--build', $Target, '--parallel')
+# The SDK builds pioasm as a host tool during the cross build.
+Require-File $NativeCxx
+$PreviousPath = $env:Path
+try {
+    $env:Path = "$(Split-Path -Parent $NativeCxx);$PreviousPath"
+    Invoke-Checked $CMake @('--build', $Target, '--parallel')
+} finally {
+    $env:Path = $PreviousPath
+}
 
 $Artifacts = Join-Path $ProjectRoot 'artifacts'
 New-Item -ItemType Directory -Path $Artifacts -Force | Out-Null

@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from .midi import read_midi
 
-APP_VERSION = "0.7.0"
+APP_VERSION = "0.8.0"
 PORTABLE = bool(getattr(sys, "frozen", False))
 BUNDLE = Path(sys.executable).resolve().parent if PORTABLE else Path(__file__).resolve().parents[2]
 DATA = BUNDLE / "data" if PORTABLE else BUNDLE / "config"

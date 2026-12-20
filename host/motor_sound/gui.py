@@ -27,6 +27,7 @@ from .player import Frame, limited_end
 from .profiles import (PROFILE_PATH, ROLES, apply_observations, load_player_settings, load_profiles,
                        note_name, read_observations, save_profiles, sweep_points)
 from .worker import Worker
+from .vcm_ui import HddPanel
 
 BG, PANEL, EDGE = "#111822", "#1b2634", "#344357"
 INK, MUTED, AQUA, AMBER = "#ebf2fa", "#a6b8c9", "#48d6c1", "#f5b264"
@@ -120,7 +121,7 @@ def style_window(root):
     style.configure("Card.TLabelframe", background=PANEL, bordercolor=EDGE, padding=8)
     style.configure("Card.TLabelframe.Label", background=PANEL, foreground=INK, font=("Segoe UI", 11, "bold"))
     style.configure("TNotebook", background=BG, borderwidth=0)
-    style.configure("TNotebook.Tab", padding=(12, 5), background=BG)
+    style.configure("TNotebook.Tab", padding=(6, 5), background=BG)
     style.map("TNotebook.Tab", background=[("selected", PANEL)], foreground=[("selected", AQUA)])
     style.configure("Treeview", background=BG, fieldbackground=BG, foreground=INK, rowheight=24)
     style.map("Treeview", background=[("selected", "#245a64")], foreground=[("selected", INK)])
@@ -274,6 +275,9 @@ class App:
         studio_page = ttk.Frame(self.tabs, padding=8)
         self.tabs.add(studio_page, text="AI採譜・編曲")
         self.studio_panel = StudioPanel(self, studio_page, PANEL)
+        hdd_page = ttk.Frame(self.tabs, padding=8)
+        self.tabs.add(hdd_page, text="HDD制御")
+        self.hdd = HddPanel(self, hdd_page, BG, INK, AQUA, AMBER)
         self.audio_tabs.bind("<<NotebookTabChanged>>", self.change_audio_tab)
         self.change_mode()
         if profile_error:
@@ -686,6 +690,8 @@ class App:
         self.logs.append(item)
         append_text(self.log_box, item)
         append_text(self.event_log_box, item)
+        if line.startswith(("H1 ", "異常", "STOP", "切断")):
+            append_text(self.hdd.log_box, item)
 
     def show_error(self, line):
         self.error.set(line)
@@ -710,6 +716,7 @@ class App:
         self.worker.submit("connect", port)
 
     def change_mode(self):
+        self.hdd.reset()
         if self.audio_panel.busy:
             self.audio_panel.stop("プレビュー設定の変更により停止")
         if self.ai_panel.busy:
@@ -735,6 +742,7 @@ class App:
             self.set_channel_count(channels)
         else:
             self.rebuild_motor_cards()
+        self.hdd.refresh()
         self.refresh_controls()
 
     def set_channel_count(self, channels):
@@ -811,7 +819,7 @@ class App:
     def request_analysis(self, path, *, autoplay=None, restore=True):
         if self.audio_busy:
             if restore:
-                self.show_error("MIDI を開く前にリアルタイム音声を STOP してください。")
+                self.show_error("MIDI を開く前に音声・HDD 診断を STOP してください。")
             return
         self.worker.submit("stop")
         self.finish_sweep("曲の編曲により停止")
@@ -960,6 +968,7 @@ class App:
             self.load(self.library.path_for(keys[index]))
 
     def stop(self):
+        self.hdd.silence()
         self.studio_panel.cancel()
         if self.audio_panel.busy:
             self.audio_panel.stop()
@@ -1004,7 +1013,7 @@ class App:
 
     @property
     def audio_busy(self):
-        return self.audio_panel.busy or self.ai_panel.busy or self.studio_panel.audio_busy
+        return self.audio_panel.busy or self.ai_panel.busy or self.studio_panel.audio_busy or self.hdd.busy
 
     def change_audio_tab(self, _):
         tab = self.audio_tabs.index(self.audio_tabs.select())
@@ -1107,7 +1116,7 @@ class App:
             self.show_error(str(exc))
 
     def run_sweep(self, single=False):
-        if not self.connected or self.preview.get() or self.diagnostic_running:
+        if self.audio_busy or not self.connected or self.preview.get() or self.diagnostic_running:
             self.show_error("実機モードで Pico に接続し、実行中の試験を停止してください。")
             return
         try:
@@ -1142,7 +1151,7 @@ class App:
         if profile.id > self.channel_count:
             self.show_error("このモーターには4ch 対応機器が必要です。")
             return
-        if self.connected and not self.preview.get() and not self.diagnostic_running:
+        if self.connected and not self.preview.get() and not self.diagnostic_running and not self.audio_busy:
             self.cancel_playlist()
             self.append_log(f"M{profile.id} · {profile.name} · 音階試聴")
             if self.worker.submit("scale", profile):
@@ -1193,7 +1202,7 @@ class App:
         self.test_description.set(f"{title}\n{behavior}")
 
     def start_diagnostic(self):
-        if self.connected and not self.preview.get() and not self.diagnostic_running:
+        if self.connected and not self.preview.get() and not self.diagnostic_running and not self.audio_busy:
             if self.test.get() in EXPANSION_TEST_IDS and self.channel_count < 4:
                 self.show_error("T13〜T16 には4ch 対応機器が必要です。")
                 return
@@ -1355,7 +1364,11 @@ class App:
                     self.port.set(names[0])
                 if not names and not self.connected:
                     self.connection.set("COM ポート未検出")
+            elif kind == "h1":
+                self.hdd.receive(data)
+                self.refresh_controls()
             elif kind == "connection":
+                self.hdd.reset()
                 self.connected = bool(data)
                 if data:
                     port, version, channels = data
@@ -1418,6 +1431,7 @@ class App:
                                             f"PWM 設定 {reading.actual_hz:.3f} Hz")
                     self.rate_button.configure(state="normal")
         self.library_panel.poll()
+        self.hdd.poll()
         self.audio_panel.poll()
         self.ai_panel.poll()
         try:
@@ -1454,6 +1468,7 @@ class App:
     def close(self):
         if not self.closing:
             self.closing = True
+            self.hdd.silence()
             self.studio_panel.cancel()
             self.audio_panel.stop()
             self.ai_panel.stop()
@@ -1571,6 +1586,10 @@ def portable_smoke(root, report, audio_path=None):
                           studio_preview_rendered=preview.stat().st_size > 44,
                           studio_tab=app.tabs.tab(6, "text"))
             preview.unlink()
+            app.tabs.select(7)
+            app.hdd.mode.set("スイープ")
+            app.hdd.update()
+            result.update(h1_preview=app.tabs.tab(7, "text"), h1_steps=len(app.hdd.segments))
             finish()
             return
         root.after(45, check)

@@ -118,7 +118,12 @@ Error parse(std::string_view line, Command& command) {
         {"SYNC", Op::sync, 4}, {"DIR", Op::dir, 3}, {"STOP", Op::stop, 1},
         {"CAPS", Op::caps, 1}, {"BEGIN", Op::begin, 1}, {"ADD", Op::add, 6},
         {"ADV", Op::advance, 3}, {"END", Op::end, 3}, {"BSTAT", Op::bstat, 1},
-        {"START", Op::start, 2}, {"CLEAR", Op::clear, 2}, {"DIAG", Op::diag, 1}
+        {"START", Op::start, 2}, {"CLEAR", Op::clear, 2}, {"DIAG", Op::diag, 1},
+#ifndef MOTOR_SOUND_TEST_LEGACY
+        {"VCAPS", Op::vcaps, 1}, {"VSTATUS", Op::vstatus, 1}, {"VARM", Op::varm, 2},
+        {"VDISARM", Op::vdisarm, 1}, {"VPULSE", Op::vpulse, 4}, {"VSTOP", Op::vstop, 1},
+        {"VTONE", Op::vtone, 4},
+#endif
     };
     command = {};
     for (const auto& def : commands) {
@@ -210,7 +215,7 @@ bool LineReader::pending_stop() const {
 
 Controller::Controller(MotorDriver& driver, uint32_t clock, bool watchdog_reset, unsigned session_seed)
     : boot_reason(watchdog_reset ? Stop::watchdog : Stop::boot), boot_id(session_seed),
-      last_stop(boot_reason), clock_hz(clock), driver_(driver) {
+      last_stop(boot_reason), clock_hz(clock), h1(driver, session_seed, watchdog_reset), driver_(driver) {
     stream_.id = session_seed % 999999999;
     driver_.stop(all_channels);
 }
@@ -234,8 +239,25 @@ void Controller::stop(Mask mask) {
 }
 
 Error Controller::execute(const Command& command) {
+    const auto op = command.op;
+    if (op == Op::vcaps || op == Op::vstatus) return Error::none;
+    if (op == Op::vstop || op == Op::vdisarm) {
+        h1.stop(op == Op::vstop ? "VSTOP" : "DISARM");
+        return Error::none;
+    }
+    if (op == Op::vtone) return Error::command;
+    if (op == Op::varm) {
+        if (stream_.open() || active()) return Error::busy;
+        const auto result = h1.arm(command.args[0]);
+        if (result == Error::none) lease_ = driver_.now_us() + timeout_ms * 1000;
+        return result;
+    }
+    if (op == Op::vpulse) return h1.pulse(command.args[0], command.args[1], command.args[2]);
+    if (h1.active() && (op == Op::dir || op == Op::freq || op == Op::note || op == Op::sync ||
+                        (op >= Op::begin && op <= Op::clear && op != Op::bstat))) return Error::busy;
     if (command.op >= Op::caps) return stream_command(command);
     if (command.op == Op::stop) {
+        h1.stop("STOP");
         if (stream_.open()) close_stream(StreamState::stopped, Stop::stop);
         else {
             stop(all_channels);
@@ -292,6 +314,12 @@ bool Controller::tick(bool start_ready) {
         last_ready_ = now;
         ready_seen_ = true;
     }
+    if (h1.active() && now >= lease_) {
+        h1.stop("TIMEOUT");
+        last_stop = Stop::timeout;
+        return true;
+    }
+    if (h1.active()) h1.tick(start_ready);
     if ((active() || stream_.open()) && now >= lease_) {
         if (stream_.open()) {
             save_fault(FaultKind::timeout, Error::none);
@@ -330,6 +358,7 @@ bool Controller::tick(bool start_ready) {
 }
 
 void Controller::disconnected() {
+    h1.stop("USB_LOST");
     tick_seen_ = ready_seen_ = false;
     if (stream_.open()) {
         save_fault(FaultKind::usb, Error::none);
@@ -400,6 +429,7 @@ std::optional<Pwm> Controller::cached_pwm(unsigned mhz) {
 
 void Controller::record(Error value) {
     error = value;
+    if (value != Error::none && h1.active()) h1.stop(error_name(value));
     if (value == Error::tx_overflow && stream_.open()) buffer_fault(value);
 }
 

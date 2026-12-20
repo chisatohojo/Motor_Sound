@@ -165,7 +165,7 @@ class StudioPanel:
             self.reference_name.set("参考 MIDI なし")
 
     def _allows_audio(self):
-        if self.other_audio or self.app.diagnostic_running or self.app.frame.state in ("playing", "buffering"):
+        if self.other_audio or self.app.hdd.busy or self.app.diagnostic_running or self.app.frame.state in ("playing", "buffering"):
             self.message("他の音声取得または演奏を停止してください")
             return False
         return True

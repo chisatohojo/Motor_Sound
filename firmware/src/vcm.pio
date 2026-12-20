@@ -1,0 +1,11 @@
+; H1 one shot, 1 MHz. OUT sets nSLEEP and the A inputs on the same edge.
+; X = width_us - 2. The jump takes X+1 cycles, then SET disables all pins.
+.program vcm_shot
+.wrap_target
+    pull block
+    out x, 29
+    out pins, 3
+hold:
+    jmp x-- hold
+    set pins, 0
+.wrap
