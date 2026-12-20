@@ -12,7 +12,7 @@ inline constexpr char firmware_version[] = "0.2.0";
 inline constexpr MotorPins motor_pins[] = {
     {0, 1, 2, 0}, {4, 5, 6, 2}, {8, 9, 10, 4}, {12, 13, 14, 6}
 };
-inline constexpr char firmware_version[] = "0.4.0";
+inline constexpr char firmware_version[] = "0.5.0";
 #endif
 inline constexpr unsigned h1_ain1 = 18, h1_ain2 = 19, h1_sleep = 20;
 static_assert(h1_ain2 == h1_ain1 + 1 && h1_sleep == h1_ain1 + 2);

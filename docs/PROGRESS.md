@@ -116,4 +116,16 @@
 - `scripts/test.ps1` は C++ 29/29、Python 227/227 合格（追加 6 件・19 件、スキップなし）。模擬時計・GPIO で起動、復帰中断、方向、幅と休止境界、旧キー、重複、異常停止、GUI 終了、周期・正負対称性を確認。サンプル12の模擬転送は3台 2,304 音、仮想4台 3,072 音を各10回完走し、採用音の転送欠落・重複・旧セッション混入・意図しない停止は各0件。AI 採譜と編曲の回帰も合格。
 - `scripts/build.ps1` で Pico 2 Release を生成。`artifacts/fw-0.4.0/` の UF2（108,032 バイト）の SHA-256 は `a7dec73e0fbf923f9dc7c6683d72a3922839e2253512dec1ad1c41243c3ef2b3`。ELF・MAP を含む一覧は同じ場所の SHA256SUMS.txt。
 - `scripts/build_portable.ps1` で Windows x64 ZIP（73,533,486 バイト）を生成。v0.8.0 と latest の SHA-256 は共に `0d354ea38d5d29078c8737e40e9d92ab66bd4ecbb603c5cce4510da14a361a25`。PyInstaller に pycparser と SciPy の hidden import 警告あり。日本語パスに展開し、外部 Python なしでの起動、同梱13曲、H1 模擬スイープ12段、合成音 FFT・AI・Studio、ログ出力、0.7.0 からの設定コピーを確認した。検証記録は `artifacts/phase6a-portable-smoke.json`。
-- 実機 H01～H04 は全件未実施。COM 接続、書き込み、電源操作、励磁、演奏、スピーカー出力は行っていない。モジュールの STBY 極性・検出抵抗、実電流、機械的可動域、ヘッド接触、電気波形、温度、音響特性は未確認。M4 は交換と Q08 再試験まで無効。S1 は未接続の前提。
+- 6A 配布時点では実機未実施。後日のユーザー確認結果は以下を参照。
+
+## 2026-12-20 Phase 6B ｜ 有限バースト・手動評価
+
+- [Phase 6A ユーザー実機結果](PHASE6A_TESTS.md) は H01～H03 確認済み、H04 部分確認。STBY 後約 2 ms、両方向約 1 ms、終了時 LOW。100 Ω 両端の差動電圧から約 ±10 mA と推定。目視できる変位なし、無音。以前の手動電源操作で移動した際の電流・時間は不明。VM 3.3 V、巻線約 8.6 Ω、直列 100 Ω × 3、負荷全体実測 299 Ω、HDD 切り離し時 2 MΩ 以上。150 Ω には変更していない。
+- 基準 `412cb50` の Player 0.8.0 ZIP と FW 0.4.0 UF2・ELF・MAP は `artifacts/phase6b-baseline-412cb50/` に SHA-256 付きで退避・照合済み。
+- FW 0.5.0 に [VCAPS v2・VTONE・VSTATUS](PROTOCOL.md) を追加。2 MHz PIO、20 kHz キャリア、正負対称、半周期末尾 LOW 50 µs 以上。設定を事前ロードし、FIFO 補充・DMA・USB に依存せず終了。停止時は出力を LOW に固定し、中断分の補償なし。単発、明示許可、自動解除、最低 1 秒休止、通信監視、STEP 排他を維持。
+- Player 0.9.0 で周波数・音名・Duty・周期数、指令時間、波形、手動発音、CSV 評価を追加。0.4.0 は単発のみ。連続スイープは PC 専用。画像は `artifacts/gui-phase6b-hdd.png` と `artifacts/gui-phase6b-small.png`。
+- `scripts/test.ps1` は C++ 34/34、Python 263/263 合格、スキップなし。範囲内の整数 246,328 通りのうち 219,337 通りが時間制限を満たし、残り 26,991 通りは拒否。ネイティブと Release の pioasm 出力の SHA-256 が一致。命令テストは空の TX FIFO で 1～5 ms 両方向、250・262・440・500・880・1000 Hz の複数 Duty と周期数を照合。250～1000 Hz の全整数で丸め誤差の最大は約 0.474 Hz。初期値 440 Hz・20%・2 周期は 439.947 Hz、発音 4.546 ms、合計 HIGH 0.840 ms。いずれも実測前の指令値。
+- 通信断、STOP、GUI 終了、再起動、旧キー、重複、不正値、過大入力、旧 FW、プレビュー無出力、CSV の記録条件を検証。サンプル12は3台・仮想4台とも各10回完走、意図しない停止・採用音の転送欠落・重複・旧セッション混入は各0件。FFT・AI 採譜・編曲の回帰も合格。
+- `scripts/build.ps1` で Pico 2 ARM Release を作成。picotool のファイル検査で 0.5.0 を確認。`artifacts/fw-0.5.0/` に UF2・ELF・MAP と SHA256SUMS.txt。UF2 は 109,568 バイト、SHA-256 `f69c6c22f57a6a874938f516c066fc491bfb64b2838b491b0e299a5afec92067`。
+- `scripts/build_portable.ps1` で v0.9.0 と latest の ZIP を生成。73,543,750 バイト、SHA-256 `335607bbcd09644381b071fddbb4870b318088b0f29c423da603379b928e7a13`。PyInstaller の pycparser・SciPy の hidden import 警告あり。日本語パスでの展開、外部 Python なしの起動、音声合成入力による FFT・AI と Studio、13 曲、H1 初期計算・出力禁止・12 段プレビュー、ログ、旧設定移行を確認。記録は `artifacts/phase6b-portable-smoke.json`。
+- [H11～H18](PHASE6B_TESTS.md) は未実施。実 COM、書き込み、励磁、演奏、電源操作なし。安全性未確認なら H15 で中止。実電流・温度・干渉・振動・音響周波数・実機停止時間は未確認。スピンドルは停止中、M4 は交換・再試験まで無効。

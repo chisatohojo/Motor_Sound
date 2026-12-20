@@ -51,13 +51,13 @@ class Worker:
         with self._guard:
             if self.closed.is_set():
                 return False
-            if job in ("h1_arm", "h1_pulse"):
+            if job in ("h1_arm", "h1_pulse", "h1_tone"):
                 if (self._h1_pending or self._operation or self._jobs or self.preview
                         or self.realtime is not None or self.player.window is not None):
                     return False
                 self._h1_pending = True
             elif job in ("h1_stop", "h1_disarm"):
-                self._jobs = deque(entry for entry in self._jobs if entry[0] not in ("h1_arm", "h1_pulse"))
+                self._jobs = deque(entry for entry in self._jobs if entry[0] not in ("h1_arm", "h1_pulse", "h1_tone"))
                 self._h1_pending = False
             elif job in ("play", "pause", "seek", "speed", "ai_start", "realtime_start", *OPERATIONS):
                 if self._h1_pending or (self.bridge and self.bridge.active):
@@ -302,7 +302,7 @@ class Worker:
                 return
             device = self._device()
             if device.version.firmware not in REALTIME_FIRMWARE:
-                raise DeviceError("リアルタイム演奏には FW 0.3.0、0.3.1、0.4.0 が必要です。")
+                raise DeviceError("リアルタイム演奏には FW 0.3.0、0.3.1、0.4.0、0.5.0 が必要です。")
             self.play_token = None
             player.stop(emergency=True)
             self._checkpoint()
@@ -424,7 +424,7 @@ class Worker:
                 except (DeviceError, OSError, ValueError) as exc:
                     self._recover(job, args, exc)
                 finally:
-                    if job in ("h1_arm", "h1_pulse"):
+                    if job in ("h1_arm", "h1_pulse", "h1_tone"):
                         with self._guard:
                             self._h1_pending = False
                     if job in OPERATIONS:

@@ -1,8 +1,10 @@
 # Motor_Sound
 
-**Motor_Sound Player 0.8.0** と **Pico 2 FW 0.4.0** は「HDD制御」に H1 ボイスコイルの単発診断を追加しました。H1 は初期無効で、1 回ごとに有効化が必要です。音階・交互駆動・打楽器・連続音・スイープは PC プレビュー専用です。**実機未試験**のため、まず [配線表と段階別の試験・復旧手順](docs/PHASE6A_TESTS.md) を確認してください。
+**Motor_Sound Player 0.9.0 / Pico 2 FW 0.5.0** の「HDD制御」で H1 の有限バーストを実行できます。初期値は A4（440 Hz）、Duty 20%、2 周期です。音名や周波数の変更だけでは出力しません。初期状態は無効で、単発もバーストも毎回「H1 有効化」が必要です。自動スイープは PC 専用です。FW 0.4.0 では引き続き単発だけを使用できます。
 
-Pico 2 と A4988 最大4台でステッピングモーターを駆動する機械式楽器です。Windows x64 版は FW 0.2.0 の2ch、0.3.0／0.3.1／0.4.0 の4ch に対応し、MIDI、FFT、AI 遅延演奏、デスクトップ音声の可逆録音、オフライン採譜と編曲・比較試聴が使えます。初発停止診断は 0.3.1／0.4.0 に対応します。[配布版の使い方](docs/PORTABLE.md) · [AI採譜・編曲](docs/OFFLINE_STUDIO.md) · [Phase 4D.1 実機結果](docs/PHASE4D1_RESULTS.md)
+**Phase 6B の実機試験は未実施です。** [H11～H18 の手順・照合波形・復旧](docs/PHASE6B_TESTS.md) を確認し、機械的な安全性を判断できない場合は VCM を接続しないでください。[Phase 6A](docs/PHASE6A_TESTS.md) は H01～H03 確認済み、H04 部分確認。単発時の電気信号は確認されましたが、目視変位と音は確認されていません。
+
+Pico 2 と A4988 最大4台でステッピングモーターを駆動する機械式楽器です。Windows x64 版は FW 0.2.0 の2ch、0.3.0／0.3.1／0.4.0／0.5.0 の4ch に対応し、MIDI、FFT、AI 遅延演奏、デスクトップ音声の可逆録音、オフライン採譜と編曲・比較試聴が使えます。初発停止診断は 0.3.1／0.4.0／0.5.0 に対応します。[配布版の使い方](docs/PORTABLE.md) · [AI採譜・編曲](docs/OFFLINE_STUDIO.md) · [Phase 4D.1 実機結果](docs/PHASE4D1_RESULTS.md)
 
 Phase 1 は **12/12 PASS**、FW 0.2.0 は **16/16 PASS**。Phase 4B の B01〜B11 は **11/11 PASS** です。Phase 5B の4台試験は **19/20 PASS** で、M4 の異音による Q08 を再確認予定です。現行運用は M1〜M3 の3台です。[Phase 4B 実機結果](docs/PHASE4B_TESTS.md) · [Phase 5B 実機結果](docs/PHASE5B_RESULTS.md)
 

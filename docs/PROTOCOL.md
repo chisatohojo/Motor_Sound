@@ -55,6 +55,22 @@
 | `PWM` | システムクロックと指定周波数から有効な PWM 設定を作成できない |
 | `TX_OVERFLOW` | 応答待ち行列の上限超過。STATUS の `last_error` で報告 |
 
+## FW 0.5.0 の H1 有限バースト v2
+
+`OK VERSION 0.5.0 1 250 1000`。USB CDC のプロトコルは v1、STEP の CAPS は 4 台・128 件、DIAG と BSTAT は従来どおりです。H1 の能力だけを拡張しました。Player 0.9.0 は 0.2.0 / 0.3.x の従来版には H1 指令を送らず、0.4.0 と VCAPS v1 機器では単発のみです。VTONE には下記の v2 能力が必要です。
+
+| 書式 | 応答 |
+| --- | --- |
+| `VCAPS` | `OK VCAPS 2 H1 PULSE 5 1000 2000 TONE 250 1000 10 50 8 20000 5000` |
+| `VTONE <key> <hz> <duty> <cycles>` | `OK VTONE` は受付のみ。キーは VARM が返した 1 回分 |
+| `VSTATUS` | `OK VSTATUS <key> <state> <dir> <ms> <rest> <reason> <hz> <duty> <cycles> <half_ticks>` |
+
+TONE の順序は周波数最小・最大 Hz、Duty 最小・最大 %、最大周期数、最大発音時間 µs、最大指令通電時間 µs。周波数 250～1000、Duty 10～50、周期数 1～8 の十進整数。指定時間と丸め後の時間が共に 20 ms 以下、正負合計 HIGH が 5 ms 以下でなければ ERR RANGE。補正・再送・自動再有効化は行いません。単発との同時実行、STEP 演奏との併用は禁止です。
+
+状態は idle → armed → waking → burst → idle。idle で rest > 0 は休止中（残り ms）。完了は COMPLETE。先頭 6 欄は v1 と共通。dir と ms は単発用、末尾 4 欄はバースト用で単発受付時にゼロクリアします。停止時の値は設定履歴であり、完走や電流実測を意味しません。VSTOP、VDISARM、STOP、期限切れ・異常の解除条件は v1 と同じで、停止時に追加の正負補償は行いません。
+
+2 MHz の PIO で半周期 H = round(1,000,000 / hz) tick、設定換算周波数は 1,000,000 / H Hz。各半周期の先頭から N = floor(H / 100) − 1 個の 100 tick 枠で、各枠の先頭 duty tick を HIGH にします。残り H − 100N tick（50～99.5 µs）は両入力 LOW。発音時間は H × cycles µs、合計 HIGH 時間は N × duty × cycles µs。PWM 枠は正負とも同位相で開始します。[照合表と実機試験](PHASE6B_TESTS.md)
+
 ## FW 0.4.0 の H1 単発診断 v1
 
 `VERSION` は `OK VERSION 0.4.0 1 250 1000`。従来の STATUS、CAPS、BSTAT、DIAG の形式は維持。STEP は CH1～4 のままです。Player 0.8.0 は FW 0.4.0 にだけ VCAPS を送り、能力が一致しないときは H1 を無効にします。
@@ -74,7 +90,7 @@
 
 VARM から HEARTBEAT（目安 250 ms）で期限を更新します。1000 ms 失効、USB 断、STOP、コマンドエラー、送信待ち行列の異常では H1 を解除し、復帰待ちと FIFO も破棄します。理由は TIMEOUT、USB_LOST、STOP、DISARM、VSTOP、エラー名などで、起動時は BOOT または WATCHDOG。VSTATUS の理由は直近の処理で更新されるので、経緯は通信ログを参照します。[配線と試験](PHASE6A_TESTS.md)
 
-## FW 0.2.0 / 0.3.0 / 0.3.1 / 0.4.0 の演奏バッファ拡張 v1
+## FW 0.2.0 / 0.3.0 / 0.3.1 / 0.4.0 / 0.5.0 の演奏バッファ拡張 v1
 
 `PING` のプロトコル番号は v1 のままです。MIDI プレーヤーは `VERSION` と `CAPS` を確認します。0.1.0 の `ERR COMMAND` や未対応バッファ版は接続エラーとして扱います。FW 0.3.0 の `FREQ`・`NOTE`・`DIR`・`ADD` は CH1〜4、FW 0.2.0 は CH1・2 に対応します。旧 `SYNC` は両版とも CH1・2、`STOP` は接続機器の全 CH に作用します。
 
@@ -99,7 +115,7 @@ Pico 側は 128 件の固定長リングと単調増加時計を使います。�
 
 プレーヤーは発音を遠隔で再試行しません。シーク、再開、テンポ変更では STOP 後、指定位置を基準に新しいセッションを作ります。長い音符の STEP 出力はプロファイル上限（最大 5000 ms）で打ち切り、曲の残り時間は維持します。上限で終了した音符は、その区間へのシークで再発音しません。
 
-## FW 0.3.1 / 0.4.0 の停止診断
+## FW 0.3.1 / 0.4.0 / 0.5.0 の停止診断
 
 | フィールド | 内容 |
 | --- | --- |

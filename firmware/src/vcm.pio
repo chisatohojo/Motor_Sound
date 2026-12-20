@@ -1,11 +1,42 @@
-; H1 one shot, 1 MHz. OUT sets nSLEEP and the A inputs on the same edge.
-; X = width_us - 2. The jump takes X+1 cycles, then SET disables all pins.
+; RP2350 PIO v1, 2 MHz. The CPU preloads all four RX configuration
+; registers before enabling the SM. No pulls, autopull, waits or DMA.
+.pio_version 1
 .program vcm_shot
-.wrap_target
-    pull block
+.fifo txget
+public park:
+    jmp park
+public shot:
+    mov osr, rxfifo[0]
     out x, 29
     out pins, 3
 hold:
     jmp x-- hold
     set pins, 0
-.wrap
+    jmp park
+
+; Entry Y = half cycles - 1. Odd slots forward, even slots reverse.
+public burst:
+    mov isr, y
+    mov osr, rxfifo[y]
+    out x, 6
+carrier:
+    mov y, isr
+    mov osr, rxfifo[y]
+    out null, 6
+    out y, 6
+    out pins, 3
+high:
+    jmp y-- high
+    set pins, 4
+    out y, 7
+low:
+    jmp y-- low
+    jmp x-- carrier
+    out x, 8
+gap:
+    jmp x-- gap
+    mov y, isr
+    jmp y-- burst
+    nop [6] ; match 3 setup + 4 carrier instructions before the next edge
+    set pins, 0
+    jmp park

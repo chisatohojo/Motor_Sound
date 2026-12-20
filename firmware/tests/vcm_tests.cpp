@@ -9,6 +9,10 @@ using namespace motor_sound;
 
 #define CHECK(condition) do { if (!(condition)) { std::cerr << __LINE__ << ": " #condition; std::exit(1); } } while (0)
 
+#ifdef PICO_NO_HARDWARE
+#include "pio_check.hpp"
+#endif
+
 struct Mock : MotorDriver {
     uint64_t now{}, off{};
     unsigned pins{7}, starts{}, step{}, writes{};
@@ -23,10 +27,16 @@ struct Mock : MotorDriver {
         CHECK(pins == 4 && us >= 1000 && us <= 5000);
         const auto word = Vcm::shot_word(reverse, us);
         pins = word >> 29;
-        off = now + (word & 0x1fffffffu) + 2;
+        off = now + ((word & 0x1fffffffu) + 2) / 2;
         ++starts;
     }
     bool pulse_finished() const override { return now >= off; }
+    void burst(const Burst& b) override {
+        CHECK(pins == 4);
+        pins = 5;
+        off = now + b.duration_us();
+        ++starts;
+    }
     void advance(unsigned us) {
         now += us;
         if ((pins & 3) && now >= off) pins = 0; // independent PIO
@@ -58,7 +68,7 @@ int main(int argc, char** argv) {
     auto& io = r.io;
     if (name == "boot") {
         CHECK(io.pins == 0 && !r.control.h1.active());
-        CHECK(r.send("VCAPS") == "OK VCAPS 1 H1 PULSE 5 1000 2000");
+        CHECK(r.send("VCAPS") == "OK VCAPS 2 H1 PULSE 5 1000 2000 TONE 250 1000 10 50 8 20000 5000");
         CHECK(r.send("VARM 43") == "ERR BUSY");
         CHECK(r.send("VPULSE 43 0 1") == "ERR SESSION");
         io.pins = 6;
@@ -141,6 +151,83 @@ int main(int argc, char** argv) {
         }
         CHECK(VcmWaveform::tone(0, 4, 50).sample(0) == 0);
         CHECK(io.pins == 0 && io.starts == 0);
+#ifdef PICO_NO_HARDWARE
+    } else if (name == "instructions") {
+        check_program();
+#endif
+    } else if (name == "burst") {
+        r.prepare();
+        CHECK(r.send("VTONE 44 440 20 2") == "OK VTONE");
+        r.tick(1999);
+        CHECK(io.pins == 4 && !io.starts);
+        r.tick(1);
+        CHECK(r.send("VSTATUS") == "OK VSTATUS 45 burst 0 1 0 NONE 440 20 2 2273");
+        r.tick(4545);
+        CHECK(io.pins == 5);
+        r.tick(1);
+        CHECK(r.send("VSTATUS") == "OK VSTATUS 46 idle 0 1 1000 COMPLETE 440 20 2 2273");
+        CHECK(r.send("VTONE 44 440 20 2") == "ERR SESSION");
+        r.tick(999999);
+        CHECK(r.send("VARM 46") == "ERR BUSY");
+        r.tick(1);
+        CHECK(r.send("VARM 46") == "OK VARM 47");
+        CHECK(r.send("VTONE 47 250 10 5") == "OK VTONE");
+        r.tick(2000);
+        io.advance(20000);
+        CHECK(!io.pins && io.starts == 2);
+        Controller reboot(io, 150000000, true, 54);
+        CHECK(!reboot.h1.active() && !io.pins && reboot.h1.remaining_ms() == 1000);
+    } else if (name == "limits") {
+        for (std::string args : {"249 10 1", "1001 10 1", "440 9 1", "440 51 1", "440 20 0",
+                "440 20 9", "250 10 6", "250 50 3", "380 41 5", "0 0 0", "440 20 -1", "440 20 4294967297",
+                "999999999 999999999 999999999", "4294967736 20 2", "440 20 2.5"}) {
+            Rig t;
+            t.prepare();
+            CHECK(t.send("VTONE 44 " + args).find("ERR ") == 0);
+            CHECK(!t.io.pins && !t.control.h1.active());
+        }
+        r.prepare();
+        CHECK(r.send("VTONE 44 380 40 5") == "OK VTONE");
+        CHECK(r.control.h1.plan().on_us() == 5000);
+    } else if (name == "matrix") {
+        unsigned accepted = 0;
+        for (unsigned hz = 250; hz <= 1000; ++hz) {
+            const unsigned ticks = std::lround(1e6 / hz);
+            CHECK(std::abs(1e6 / ticks - hz) < .5);
+            for (unsigned d = 10; d <= 50; ++d) for (unsigned n = 1; n <= 8; ++n) {
+                Rig test;
+                test.prepare();
+                const auto result = test.control.h1.tone(44, hz, d, n);
+                const bool valid = n * 1e6 / hz <= 20000 && n * ticks <= 20000 &&
+                                   n * d * ((ticks - 100) / 100) <= 5000;
+                CHECK(result == (valid ? Error::none : Error::range));
+                CHECK(test.io.pins == (valid ? 4u : 0u));
+                accepted += valid;
+            }
+        }
+        std::cout << accepted << " admissible bursts" << std::endl;
+    } else if (name == "interrupt") {
+        for (unsigned when : {1999u, 2000u, 5000u}) {
+            for (std::string op : {"VSTOP", "VDISARM", "STOP", "USB", "TX", "VTONE 44 440 20 2", "BEGIN"}) {
+                Rig t;
+                t.prepare();
+                CHECK(t.send("VTONE 44 440 20 2") == "OK VTONE");
+                t.tick(when);
+                if (op == "USB") t.control.disconnected();
+                else if (op == "TX") t.control.record(Error::tx_overflow);
+                else t.send(op);
+                CHECK(!t.io.pins && !t.control.h1.active());
+                t.tick(2000000);
+                CHECK(t.io.starts == (when < 2000 ? 0u : 1u));
+                CHECK(t.send("VTONE 44 440 20 2") == "ERR SESSION");
+            }
+        }
+        r.prepare();
+        r.tick(997000);
+        r.send("VTONE 44 440 20 2");
+        r.tick(2000);
+        r.tick(1000);
+        CHECK(!io.pins && std::string(r.control.h1.reason()) == "TIMEOUT");
     } else if (name == "exclusive") {
         r.prepare();
         CHECK(r.send("BEGIN") == "ERR BUSY" && !io.step);

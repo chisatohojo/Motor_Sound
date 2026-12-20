@@ -14,7 +14,7 @@ MAX_LINE = 96
 MAX_REPLY = 1536
 REPLY_TIMEOUT = 0.45
 Logger = Callable[[str, str], None]
-DIAG_FIRMWARE = ("0.3.1", "0.4.0")
+DIAG_FIRMWARE = ("0.3.1", "0.4.0", "0.5.0")
 REALTIME_FIRMWARE = ("0.3.0", *DIAG_FIRMWARE)
 
 

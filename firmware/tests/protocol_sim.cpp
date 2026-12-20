@@ -32,6 +32,11 @@ public:
         ++pulses;
     }
     bool pulse_finished() const override { return clock >= off; }
+    void burst(const Burst& plan) override {
+        bridge = 5;
+        off = clock + plan.duration_us();
+        ++pulses;
+    }
 };
 }
 

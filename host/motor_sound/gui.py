@@ -1587,6 +1587,9 @@ def portable_smoke(root, report, audio_path=None):
                           studio_tab=app.tabs.tab(6, "text"))
             preview.unlink()
             app.tabs.select(7)
+            app.hdd.update()
+            result.update(burst_us=app.hdd.plan.duration_us, on_us=app.hdd.plan.on_us,
+                          tone_locked=bool(app.hdd.buttons["h1_tone"].instate(["disabled"])))
             app.hdd.mode.set("スイープ")
             app.hdd.update()
             result.update(h1_preview=app.tabs.tab(7, "text"), h1_steps=len(app.hdd.segments))

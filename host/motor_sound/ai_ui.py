@@ -132,7 +132,7 @@ class AiPanel:
             return
         preview = self.app.preview.get()
         if not preview and not self.app.connected:
-            self.state.set("FW 0.3.0、0.3.1、0.4.0 の Pico に接続してください。")
+            self.state.set("FW 0.3.0、0.3.1、0.4.0、0.5.0 の Pico に接続してください。")
             return
         if not any(p.enabled for p in source.profiles):
             self.state.set("使用できるモーターがありません。")

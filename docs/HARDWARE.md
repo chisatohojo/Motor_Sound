@@ -13,7 +13,13 @@ Windows PC は USB CDC 経由で Pico 2（RP2350 ARM Cortex-M33）に指令を�
 
 各 PWM スライスの A/B 出力はカウンタと分周を共有します。独立した発音周波数が必要なチャンネルは別スライスに割り当てます。[Pico 2 ピン配置](https://pip-assets.raspberrypi.com/categories/1005-raspberry-pi-pico-2/documents/RP-008301-DS-1-Pico-2-Pinout.pdf) · [Pico SDK PWM API](https://www.raspberrypi.com/documentation/pico-sdk/hardware.html#hardware_pwm)
 
-## H1 ボイスコイル（FW 0.4.0）
+## H1 ボイスコイル（FW 0.4.0 単発、0.5.0 単発・有限バースト）
+
+TOSHIBA DT01ACA050 は純正基板を取り外し、プラッタ、ヘッド、アーム、ストッパー、磁石を保持。スピンドルは停止中。VM は外部 3.3 V、巻線約 8.6 Ω、直列 100 Ω × 3。負荷全体実測 299 Ω は公称直列値に巻線を加えた 308.6 Ω と一致しないため、測定点と各抵抗を確認してください。150 Ω は検討中です。[H11～H18 実機試験](PHASE6B_TESTS.md)
+
+FW 0.5.0 は [RP2350 データシート第11章](https://datasheets.raspberrypi.com/rp2350/rp2350-datasheet.pdf#page=792) の PIO v1 を使用。TXGET モードで RX FIFO の 4 語を設定レジスタとして扱い、停止中に全設定を書き込みます。2 MHz の 1 SM で GP18～20 を同時更新し、出力中は PULL・WAIT・DMA・CPU 補充なしで有限回だけ実行します。停止時は GP20 と A 入力の出力を LOW に固定してから SM を停止し、レジスタを消去します。CPU だけが停止しても PIO クロックが動いていれば波形は終了します。クロック停止やドライバ故障への物理保護は保証できません。
+
+[TI DRV8833 表1・2、スリープ動作](https://www.ti.com/lit/ds/symlink/drv8833.pdf) に従い、nSLEEP 解除から 2 ms 以上待機し、正方向 10 と逆方向 01 のそれぞれに PWM を適用します。OFF 区間は 00 で開放、11 は使用しません。終了時は全端子 LOW。入力 HIGH の合計は巻線電流の持続時間と異なります。
 
 [配線表と試験順序](PHASE6A_TESTS.md) を先に確認してください。GP18/19/20 は DRV8833 AIN1/AIN2/nSLEEP 専用で、PIO0 の 1 ステートマシンで同期更新します。PWM スライスを割り当てないため、上記の STEP 4 系統とは競合しません。起動時は nSLEEP を先に LOW にし、両 A 入力と PIO 出力も LOW に初期化してから端子機能を切り替えます。リセット中のスリープには外部プルダウンが必要です。
 

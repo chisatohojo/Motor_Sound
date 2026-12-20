@@ -9,10 +9,20 @@ import numpy as np
 
 from .library import atomic_write
 from .profiles import midi_hz
+from .vcm import Burst
 
 MODES = ("直接指定", "音階", "交互駆動", "打楽器", "スイープ")
 CARRIER_US = 50
 GAP_US = 50
+NOTES = dict(zip(("C4", "D4", "E4", "F4", "G4", "A4", "B4", "C5"), (262, 294, 330, 349, 392, 440, 494, 523)))
+RATINGS = ("動作不明", "無音", "音が聞こえる", "音程が分かる", "良好", "異音", "衝突")
+
+
+def burst_levels(plan: Burst):
+    ticks = np.arange(plan.duration_us * 2)
+    half, local = np.divmod(ticks, plan.half_ticks)
+    active = (local < plan.carriers * 100) & (local % 100 < plan.duty)
+    return np.where(active, 1 - 2 * (half % 2), 0)
 
 
 @dataclass(frozen=True)
@@ -69,23 +79,47 @@ def reference_pcm(segments):
     """48 kHz audio illustration of the fundamental, without an ultrasonic carrier."""
     pieces = []
     for part in segments:
-        t = np.arange(round(48000 * part.duration)) / 48000
-        amplitude = np.minimum(1., np.minimum(t, part.duration - t) / min(.006, part.duration / 4))
-        if part.percussion:
-            amplitude *= np.exp(-3 * t / part.duration)
+        duration = part.duration_us / 1e6 if isinstance(part, Burst) else part.duration
+        t = np.arange(round(48000 * duration)) / 48000
+        amplitude = np.minimum(1., np.minimum(t, duration - t) / min(.006, duration / 4))
+        if isinstance(part, Segment) and part.percussion:
+            amplitude *= np.exp(-3 * t / duration)
         signal = np.sin(t * 2 * np.pi * part.frequency)
         pieces.append((signal * amplitude * part.duty * 45).astype("<i2"))
     return np.concatenate(pieces)
 
 
-def save_evaluation(path, mode, segments, rating, memo):
+def electrical(vm=3.3, series=300., coil=8.6):
+    if (not all(isfinite(v) for v in (vm, series, coil)) or vm <= 0 or series < 0 or coil <= 0
+            or not isfinite(series + coil)):
+        raise ValueError("回路条件を確認してください")
+    current = vm / (series + coil)
+    power = current * current * series * 1000
+    if not isfinite(current * 1000) or not isfinite(power):
+        raise ValueError("回路条件を確認してください")
+    return vm, series, coil, round(current * 1000, 3), round(power, 3)
+
+
+def save_evaluation(path, mode, segments, rating, memo, *, source="PC preview", pulse=None, circuit=None):
     output = StringIO(newline="")
     writer = csv.writer(output)
     writer.writerow(("source", "mode", "requested_hz", "simulated_hz", "cycles", "half_us", "carrier_hz",
-                     "coast_us", "duty_percent", "vm_v", "series_ohm", "coil_ohm", "estimate_dc_ma", "rating", "memo"))
+                     "coast_us", "duty_percent", "vm_v", "series_ohm", "coil_ohm", "estimate_dc_ma", "rating", "memo",
+                     "duration_us", "command_on_us", "direction", "estimate_series_mw"))
     if memo.lstrip().startswith(("=", "+", "-", "@")):
         memo = "'" + memo
+    *values, power = circuit or electrical()
+    conditions = (*values, rating, memo)
+    if pulse:
+        direction, width = pulse
+        writer.writerow((source, mode, "", "", "", "", "", "", 100, *conditions, width * 1000, width * 1000, direction, power))
     for segment in segments:
-        writer.writerow(("PC preview", mode, segment.hz, segment.frequency, segment.cycles, segment.half_us,
-                         1000000 // CARRIER_US, GAP_US, segment.duty, 3.3, 150, 8, round(3300 / 158, 3), rating, memo))
+        if isinstance(segment, Burst):
+            half = segment.half_ticks / 2
+            gap = half - segment.carriers * CARRIER_US
+            timing = (segment.duration_us, segment.on_us)
+        else:
+            half, gap, timing = segment.half_us, GAP_US, (round(segment.duration * 1e6), "")
+        writer.writerow((source, mode, segment.hz, segment.frequency, segment.cycles, half,
+                         1000000 // CARRIER_US, gap, segment.duty, *conditions, *timing, "", power))
     atomic_write(path, output.getvalue().encode("utf-8-sig"))

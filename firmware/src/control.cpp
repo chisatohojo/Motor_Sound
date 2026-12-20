@@ -122,7 +122,7 @@ Error parse(std::string_view line, Command& command) {
 #ifndef MOTOR_SOUND_TEST_LEGACY
         {"VCAPS", Op::vcaps, 1}, {"VSTATUS", Op::vstatus, 1}, {"VARM", Op::varm, 2},
         {"VDISARM", Op::vdisarm, 1}, {"VPULSE", Op::vpulse, 4}, {"VSTOP", Op::vstop, 1},
-        {"VTONE", Op::vtone, 4},
+        {"VTONE", Op::vtone, 5},
 #endif
     };
     command = {};
@@ -245,7 +245,8 @@ Error Controller::execute(const Command& command) {
         h1.stop(op == Op::vstop ? "VSTOP" : "DISARM");
         return Error::none;
     }
-    if (op == Op::vtone) return Error::command;
+    if (op == Op::vtone)
+        return h1.tone(command.args[0], command.args[1], command.args[2], command.args[3]);
     if (op == Op::varm) {
         if (stream_.open() || active()) return Error::busy;
         const auto result = h1.arm(command.args[0]);

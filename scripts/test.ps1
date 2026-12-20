@@ -10,7 +10,7 @@ $Target = Join-Path $ProjectRoot 'build/native'
 Invoke-Checked $CMake @(
     '-S', (Join-Path $ProjectRoot 'firmware'), '-B', $Target, '-G', 'Ninja',
     "-DCMAKE_MAKE_PROGRAM=$Ninja", "-DCMAKE_CXX_COMPILER=$NativeCxx",
-    '-DCMAKE_BUILD_TYPE=Release', '-DMOTOR_SOUND_NATIVE=ON'
+    '-DCMAKE_BUILD_TYPE=Release', '-DMOTOR_SOUND_NATIVE=ON', "-DPICO_SDK_PATH=$PicoSdk"
 )
 Invoke-Checked $CMake @('--build', $Target, '--parallel')
 $Failures = @()

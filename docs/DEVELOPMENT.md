@@ -35,11 +35,13 @@ GUI は Python 標準の Tkinter を使用します。動作は `scripts/gui.ps1
 
 同梱 MIDI は `./.venv/Scripts/python.exe scripts/generate_samples.py` で再生成できます。[mido 1.3.3](https://pypi.org/project/mido/1.3.3/)
 
+H1 のネイティブ試験は `scripts/test.ps1` から SDK の tools/pioasm をビルドし、実際の `vcm.pio` をアセンブルして命令を検証します。`build/native/vcm.pio.h` と `build/pico2/vcm.pio.h` は Get-FileHash で照合できます。SDK パスを渡さず CMake を直接実行した場合は命令試験が含まれません。
+
 ## Windows ポータブル版
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/build_portable.ps1
-./.venv/Scripts/python.exe scripts/verify_portable.py dist/releases/v0.8.0/Motor_Sound_Player_Portable_win-x64.zip artifacts/phase6a-portable-smoke.json dist/releases/v0.7.0/Motor_Sound_Player_Portable_win-x64.zip
+./.venv/Scripts/python.exe scripts/verify_portable.py dist/releases/v0.9.0/Motor_Sound_Player_Portable_win-x64.zip artifacts/phase6b-portable-smoke.json dist/releases/v0.8.0/Motor_Sound_Player_Portable_win-x64.zip
 ```
 
 PyInstaller 6.22.3 の one-directory ビルドを使用します。Tcl/Tk、Python と実行時依存を同梱し、登録済みのサンプル13曲と明示した文書だけをステージへ追加します。検証スクリプトは日本語の一時フォルダーに展開し、Python を含まない PATH で2回起動します。[PyInstaller の配布形式](https://www.pyinstaller.org/en/latest/usage.html)

@@ -159,7 +159,7 @@ class AudioPanel:
             self.app.worker.submit("realtime_start", self.session, profiles)
             self.status.set("発音待機中…")
         else:
-            self.status.set("FW 0.3.0、0.3.1、0.4.0 の Pico に接続してください。")
+            self.status.set("FW 0.3.0、0.3.1、0.4.0、0.5.0 の Pico に接続してください。")
             return
         self.armed = True
 

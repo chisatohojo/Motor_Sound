@@ -37,7 +37,7 @@ public:
         sm_config_set_set_pins(&config, h1_ain1, 3);
         sm_config_set_out_pins(&config, h1_ain1, 3);
         sm_config_set_out_shift(&config, true, false, 32);
-        sm_config_set_clkdiv(&config, clock_get_hz(clk_sys) / 1000000.0f);
+        sm_config_set_clkdiv(&config, clock_get_hz(clk_sys) / 2000000.0f);
         pio_sm_init(pio0, sm_, offset_, &config);
         pio_sm_set_pins_with_mask(pio0, sm_, 0, 7u << h1_ain1);
         pio_sm_set_consecutive_pindirs(pio0, sm_, h1_ain1, 3, true);
@@ -88,24 +88,42 @@ public:
     uint64_t now_us() const override { return time_us_64(); }
 
     void sleep_bridge() override {
+        // Mask the physical bridge before halting the SM. A stalled CPU between
+        // disable and SET must not freeze a HIGH pin on the driver.
+        gpio_set_outover(h1_sleep, GPIO_OVERRIDE_LOW);
+        gpio_set_outover(h1_ain1, GPIO_OVERRIDE_LOW);
+        gpio_set_outover(h1_ain2, GPIO_OVERRIDE_LOW);
         pio_sm_set_enabled(pio0, sm_, false);
         pio_sm_restart(pio0, sm_);
         pio_sm_exec(pio0, sm_, pio_encode_set(pio_pins, 0));
-        pio_sm_clear_fifos(pio0, sm_);
+        // TX is never used. Erase every random-access RX configuration slot.
+        for (unsigned i = 0; i < 4; ++i) pio0->rxf_putget[sm_][i] = 0;
         pio_sm_exec(pio0, sm_, pio_encode_jmp(offset_));
     }
 
     void wake_bridge() override {
+        // The parked SM has already cleared all three pins.
+        gpio_set_outover(h1_ain1, GPIO_OVERRIDE_NORMAL);
+        gpio_set_outover(h1_ain2, GPIO_OVERRIDE_NORMAL);
+        gpio_set_outover(h1_sleep, GPIO_OVERRIDE_NORMAL);
         pio_sm_exec(pio0, sm_, pio_encode_set(pio_pins, 4));
     }
 
     void one_shot(bool reverse, unsigned width_us) override {
-        pio_sm_put(pio0, sm_, Vcm::shot_word(reverse, width_us));
+        pio0->rxf_putget[sm_][0] = Vcm::shot_word(reverse, width_us);
+        pio_sm_exec(pio0, sm_, pio_encode_jmp(offset_ + vcm_shot_offset_shot));
+        pio_sm_set_enabled(pio0, sm_, true);
+    }
+
+    void burst(const Burst& plan) override {
+        for (unsigned i = 0; i < 4; ++i) pio0->rxf_putget[sm_][i] = plan.word(i);
+        pio_sm_exec(pio0, sm_, pio_encode_set(pio_y, plan.half_count_minus_one()));
+        pio_sm_exec(pio0, sm_, pio_encode_jmp(offset_ + vcm_shot_offset_burst));
         pio_sm_set_enabled(pio0, sm_, true);
     }
 
     bool pulse_finished() const override {
-        return pio_sm_is_tx_fifo_empty(pio0, sm_) && pio_sm_get_pc(pio0, sm_) == offset_;
+        return pio_sm_get_pc(pio0, sm_) == offset_ + vcm_shot_offset_park;
     }
 
 private:
